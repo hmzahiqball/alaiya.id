@@ -18,6 +18,9 @@ Route::get('/produk/{product:slug}', [CatalogController::class, 'show'])->name('
 Route::get('/tentang', [CatalogController::class, 'about'])->name('about');
 Route::get('/panduan', [CatalogController::class, 'guide'])->name('guide');
 
+// Midtrans Server-to-Server Webhook (BR-01, FR-05B: tanpa session auth & tanpa CSRF, wajib SHA512 signature_key)
+Route::post('/midtrans/callback', [MidtransPaymentController::class, 'callback'])->name('midtrans.callback');
+
 // Auth routes
 Route::middleware('guest')->group(function () {
     Route::get('/masuk', [AuthController::class, 'showLogin'])->name('login');

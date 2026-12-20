@@ -116,6 +116,57 @@ class MidtransService
     }
 
     /**
+     * Proses server-to-server Webhook / Callback Midtrans (FR-05B: AC-12, AC-23, AC-35, AC-37).
+     *
+     * @return array{order: Order, payment: Payment, transaction_status: string, message: string, paid: bool}
+     */
+    public function handleNotification(array $payload, ?string $sourceIp = null): array
+    {
+        $orderId = (string) ($payload['order_id'] ?? '');
+        $statusCode = (string) ($payload['status_code'] ?? '');
+        $grossAmount = (string) ($payload['gross_amount'] ?? '');
+        $txStatus = (string) ($payload['transaction_status'] ?? '');
+        $signatureKey = (string) ($payload['signature_key'] ?? '');
+
+        if ($orderId === '' || $statusCode === '' || $grossAmount === '' || $txStatus === '' || $signatureKey === '') {
+            Log::warning('Midtrans webhook rejected: incomplete payload', [
+                'ip' => $sourceIp,
+                'order_id' => $orderId,
+                'transaction_status' => $txStatus,
+            ]);
+            throw new HttpException(400, 'Payload notifikasi Midtrans tidak lengkap.');
+        }
+
+        // AC-35 & BR-04 poin 4: Wajib verifikasi SHA512 signature_key sebelum menyentuh DB
+        if (!$this->verifySignatureKey($payload)) {
+            Log::warning('Midtrans webhook rejected: invalid signature_key', [
+                'ip' => $sourceIp,
+                'order_id' => $orderId,
+                'status_code' => $statusCode,
+                'gross_amount' => $grossAmount,
+                'transaction_status' => $txStatus,
+            ]);
+            throw new HttpException(403, 'Signature key Midtrans tidak valid.');
+        }
+
+        /** @var Payment|null $payment */
+        $payment = Payment::query()
+            ->where('midtrans_order_id', $orderId)
+            ->first();
+
+        if (!$payment) {
+            Log::warning('Midtrans webhook rejected: payment record not found', [
+                'ip' => $sourceIp,
+                'midtrans_order_id' => $orderId,
+                'transaction_status' => $txStatus,
+            ]);
+            throw new HttpException(404, 'Transaksi pembayaran Midtrans tidak ditemukan.');
+        }
+
+        return $this->applyGatewayStatus($payment, $payload, null, 'Webhook Midtrans', true);
+    }
+
+    /**
      * Sinkronisasi status pembayaran manual via Midtrans Get Status API (AC-36, AC-38).
      *
      * @return array{order: Order, payment: Payment, transaction_status: string, message: string, paid: bool}
@@ -185,7 +236,110 @@ class MidtransService
             ];
         }
 
-        return $this->applyGatewayStatus($latestPayment, $payload, $actor, 'Cek Status Pembayaran');
+        return $this->applyGatewayStatus($latestPayment, $payload, $actor, 'Cek Status Pembayaran', false);
+    }
+
+    /**
+     * Kontrak lintas anggota (BR-09 poin 2–3, AC-17, AC-28):
+     * Dipanggil oleh AdminOrderController (Hilmi, T-11) sebelum membatalkan pesanan Menunggu Pembayaran.
+     *
+     * @return array{cancelled: bool, already_settled: bool, message: string}
+     */
+    public function cancelTransaction(Order $order, ?User $actor = null): array
+    {
+        /** @var Payment|null $latestPayment */
+        $latestPayment = $order->payments()
+            ->whereNotNull('midtrans_order_id')
+            ->latest('id')
+            ->first();
+
+        if (!$latestPayment) {
+            return [
+                'cancelled' => true,
+                'already_settled' => false,
+                'message' => 'Belum ada transaksi Midtrans; pesanan aman dibatalkan.',
+            ];
+        }
+
+        if ($latestPayment->isMidtransPaid()) {
+            return [
+                'cancelled' => false,
+                'already_settled' => true,
+                'message' => 'Pembatalan ditolak karena transaksi sudah tercatat lunas (settlement) di Midtrans.',
+            ];
+        }
+
+        $serverKey = (string) config('midtrans.server_key');
+        if ($serverKey === '') {
+            throw new HttpException(503, 'Konfigurasi Midtrans Sandbox (MIDTRANS_SERVER_KEY) belum diatur pada file .env.');
+        }
+
+        $endpoint = rtrim((string) config('midtrans.core_api_url'), '/') . '/' . urlencode((string) $latestPayment->midtrans_order_id) . '/cancel';
+
+        $response = $this->httpClient($serverKey)->post($endpoint);
+        $body = $response->json();
+        $statusCode = is_array($body) ? (string) ($body['status_code'] ?? $response->status()) : (string) $response->status();
+
+        // Transaksi belum dibuat di Midtrans (404) -> aman dibatalkan (BR-09 poin 2)
+        if ($response->status() === 404 || $statusCode === '404') {
+            $latestPayment->update([
+                'status' => Payment::TX_CANCEL,
+                'transaction_status' => Payment::TX_CANCEL,
+                'rejection_reason' => 'Dibatalkan oleh Admin sebelum pelanggan menyelesaikan pembayaran.',
+                'raw_payload' => is_array($body) ? $body : $latestPayment->raw_payload,
+            ]);
+
+            return [
+                'cancelled' => true,
+                'already_settled' => false,
+                'message' => 'Transaksi belum dibuat di Midtrans (404); pesanan aman dibatalkan.',
+            ];
+        }
+
+        // Pembatalan berhasil di Midtrans (200)
+        if ($response->successful() && $statusCode === '200') {
+            $latestPayment->update([
+                'status' => Payment::TX_CANCEL,
+                'transaction_status' => Payment::TX_CANCEL,
+                'rejection_reason' => 'Transaksi dibatalkan melalui Midtrans Cancel API oleh Admin.',
+                'raw_payload' => is_array($body) ? $body : $latestPayment->raw_payload,
+            ]);
+
+            return [
+                'cancelled' => true,
+                'already_settled' => false,
+                'message' => 'Transaksi berhasil dibatalkan melalui Midtrans Cancel API.',
+            ];
+        }
+
+        // AC-28: Midtrans menolak pembatalan (412) — periksa status aktual (bisa jadi pelanggan sudah settlement!)
+        if ($response->status() === 412 || $statusCode === '412') {
+            $syncResult = $this->syncOrderStatus($order->fresh(), $actor);
+            if ($syncResult['paid']) {
+                return [
+                    'cancelled' => false,
+                    'already_settled' => true,
+                    'message' => 'Pembatalan ditolak oleh Midtrans karena pembayaran ternyata sudah lunas (settlement). Status pesanan diperbarui menjadi Dibayar.',
+                ];
+            }
+
+            if (in_array($syncResult['transaction_status'], [Payment::TX_CANCEL, Payment::TX_DENY, Payment::TX_EXPIRE], true)) {
+                return [
+                    'cancelled' => true,
+                    'already_settled' => false,
+                    'message' => 'Transaksi di Midtrans sudah nonaktif (' . $syncResult['transaction_status'] . '); pesanan aman dibatalkan.',
+                ];
+            }
+        }
+
+        Log::error('Midtrans Cancel API failed', [
+            'order_id' => $order->id,
+            'midtrans_order_id' => $latestPayment->midtrans_order_id,
+            'http_status' => $response->status(),
+            'body' => $body ?? $response->body(),
+        ]);
+
+        throw new HttpException(502, 'Gagal membatalkan transaksi ke Midtrans API. Status pesanan tidak diubah.');
     }
 
     /**
@@ -193,15 +347,21 @@ class MidtransService
      *
      * @return array{order: Order, payment: Payment, transaction_status: string, message: string, paid: bool}
      */
-    public function applyGatewayStatus(Payment $payment, array $payload, ?User $actor = null, string $sourceLabel = 'Midtrans'): array
-    {
+    public function applyGatewayStatus(
+        Payment $payment,
+        array $payload,
+        ?User $actor = null,
+        string $sourceLabel = 'Midtrans',
+        bool $isWebhook = false
+    ): array {
         $responseOrderId = (string) ($payload['order_id'] ?? '');
         if ($responseOrderId !== '' && $responseOrderId !== (string) $payment->midtrans_order_id) {
-            Log::warning('Midtrans order_id mismatch on status sync', [
+            Log::warning('Midtrans order_id mismatch on gateway update', [
                 'expected' => $payment->midtrans_order_id,
                 'received' => $responseOrderId,
+                'source' => $sourceLabel,
             ]);
-            throw new HttpException(422, 'ID transaksi Midtrans tidak sesuai dengan pesanan ini.');
+            throw new HttpException($isWebhook ? 400 : 422, 'ID transaksi Midtrans tidak sesuai dengan pesanan ini.');
         }
 
         $txStatus = strtolower((string) ($payload['transaction_status'] ?? 'pending'));
@@ -214,6 +374,7 @@ class MidtransService
             $payload,
             $actor,
             $sourceLabel,
+            $isWebhook,
             $txStatus,
             $fraudStatus,
             $paymentType,
@@ -232,7 +393,7 @@ class MidtransService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Verifikasi kecocokan gross_amount terhadap snapshot total_amount (BR-04 poin 2 & 4, AC-38)
+            // AC-35 & BR-04 poin 2/4: Verifikasi kecocokan gross_amount terhadap snapshot total_amount
             if (isset($payload['gross_amount'])) {
                 $receivedAmount = (int) round((float) $payload['gross_amount']);
                 if ($receivedAmount !== (int) $lockedOrder->total_amount) {
@@ -241,8 +402,9 @@ class MidtransService
                         'midtrans_order_id' => $lockedPayment->midtrans_order_id,
                         'expected_amount' => $lockedOrder->total_amount,
                         'received_amount' => $receivedAmount,
+                        'source' => $sourceLabel,
                     ]);
-                    throw new HttpException(422, 'Nominal pembayaran dari Midtrans tidak cocok dengan total tagihan pesanan.');
+                    throw new HttpException($isWebhook ? 400 : 422, 'Nominal pembayaran dari Midtrans tidak cocok dengan total tagihan pesanan.');
                 }
             }
 
@@ -252,8 +414,10 @@ class MidtransService
             if ($isSettled) {
                 $paidAt = $this->parseWibTimestamp($payload['settlement_time'] ?? $payload['transaction_time'] ?? null);
 
-                // Jika pesanan sudah terlanjur Dibatalkan / Kedaluwarsa -> Late Settlement (BR-04 poin 6, BR-09 poin 5)
+                // AC-37 / BR-04 poin 6 / BR-09 poin 5: Late Settlement pada pesanan Dibatalkan / Kedaluwarsa
                 if (in_array($lockedOrder->status, [Order::STATUS_CANCELLED, Order::STATUS_EXPIRED], true)) {
+                    $alreadyFlagged = (bool) $lockedPayment->is_late_settlement;
+
                     $lockedPayment->update([
                         'status' => Payment::TX_SETTLEMENT,
                         'transaction_status' => $txStatus,
@@ -265,30 +429,41 @@ class MidtransService
                         'raw_payload' => $payload,
                     ]);
 
-                    OrderStatusHistory::create([
-                        'order_id' => $lockedOrder->id,
-                        'from_status' => $lockedOrder->status,
-                        'to_status' => $lockedOrder->status,
-                        'changed_by' => $actor?->id,
-                        'note' => "Anomali Late Settlement ({$lockedPayment->midtrans_order_id}): pembayaran masuk setelah pesanan berstatus {$lockedOrder->statusLabel()}. Perlu tindak lanjut Admin.",
-                    ]);
+                    if (!$alreadyFlagged) {
+                        Log::warning('Midtrans late settlement recorded for terminated order', [
+                            'order_id' => $lockedOrder->id,
+                            'order_number' => $lockedOrder->order_number,
+                            'order_status' => $lockedOrder->status,
+                            'midtrans_order_id' => $lockedPayment->midtrans_order_id,
+                            'payment_type' => $paymentType,
+                        ]);
+
+                        OrderStatusHistory::create([
+                            'order_id' => $lockedOrder->id,
+                            'from_status' => $lockedOrder->status,
+                            'to_status' => $lockedOrder->status,
+                            'changed_by' => $actor?->id,
+                            'note' => "Anomali Late Settlement ({$lockedPayment->midtrans_order_id}): pembayaran masuk setelah pesanan berstatus {$lockedOrder->statusLabel()}. Status & kuota tidak diubah; perlu tindak lanjut Admin.",
+                        ]);
+                    }
 
                     return [
                         'order' => $lockedOrder->fresh(),
                         'payment' => $lockedPayment->fresh(),
                         'transaction_status' => $txStatus,
-                        'message' => 'Pembayaran diterima setelah pesanan berakhir (Late Settlement). Status pesanan tidak berubah dan telah dicatat untuk tindak lanjut Admin.',
+                        'message' => 'Pembayaran diterima setelah pesanan berakhir (Late Settlement). Status pesanan & kuota tidak berubah dan telah dicatat untuk tindak lanjut Admin.',
                         'paid' => false,
                     ];
                 }
 
+                // AC-23: Idempotent update pada payment & order
                 $lockedPayment->update([
                     'status' => Payment::TX_SETTLEMENT,
                     'transaction_status' => $txStatus,
                     'fraud_status' => $fraudStatus,
                     'payment_type' => $paymentType,
                     'midtrans_transaction_id' => $transactionId,
-                    'paid_at' => $paidAt,
+                    'paid_at' => $lockedPayment->paid_at ?: $paidAt,
                     'rejection_reason' => null,
                     'raw_payload' => $payload,
                 ]);
@@ -349,29 +524,41 @@ class MidtransService
                     'raw_payload' => $payload,
                 ]);
 
-                if ($lockedOrder->status === Order::STATUS_WAITING_PAYMENT && now()->gt($lockedOrder->payment_deadline)) {
-                    $this->expireOrderAndReleaseQuota($lockedOrder, 'Pesanan kedaluwarsa (Midtrans expire). Kuota batch dikembalikan tepat satu kali.');
+                // AC-12 & BR-03 poin 3-4: Lepas kuota tepat 1x bila order masih menunggu_pembayaran dan tidak ada attempt lain yang aktif/lunas
+                if ($lockedOrder->status === Order::STATUS_WAITING_PAYMENT) {
+                    $hasOtherActiveOrPaidAttempt = Payment::query()
+                        ->where('order_id', $lockedOrder->id)
+                        ->where('id', '!=', $lockedPayment->id)
+                        ->whereIn('transaction_status', [Payment::TX_PENDING, Payment::TX_SETTLEMENT, Payment::TX_CAPTURE])
+                        ->exists();
 
-                    return [
-                        'order' => $lockedOrder->fresh(),
-                        'payment' => $lockedPayment->fresh(),
-                        'transaction_status' => $txStatus,
-                        'message' => 'Pembayaran telah kedaluwarsa melewati tenggat 24 jam. Status pesanan menjadi Kedaluwarsa dan kuota dikembalikan.',
-                        'paid' => false,
-                    ];
+                    if (!$hasOtherActiveOrPaidAttempt && ($isWebhook || now()->gt($lockedOrder->payment_deadline))) {
+                        $this->expireOrderAndReleaseQuota(
+                            $lockedOrder,
+                            "Pesanan kedaluwarsa ({$sourceLabel}: Midtrans expire). Kuota batch dikembalikan tepat satu kali."
+                        );
+
+                        return [
+                            'order' => $lockedOrder->fresh(),
+                            'payment' => $lockedPayment->fresh(),
+                            'transaction_status' => $txStatus,
+                            'message' => 'Pembayaran telah kedaluwarsa. Status pesanan menjadi Kedaluwarsa dan kuota batch dikembalikan tepat satu kali.',
+                            'paid' => false,
+                        ];
+                    }
                 }
 
                 return [
                     'order' => $lockedOrder->fresh(),
                     'payment' => $lockedPayment->fresh(),
                     'transaction_status' => $txStatus,
-                    'message' => 'Sesi transaksi Midtrans sebelumnya kedaluwarsa. Anda masih dapat menekan Bayar Ulang sebelum tenggat pembayaran berakhir.',
+                    'message' => 'Notifikasi kedaluwarsa diproses secara idempoten tanpa perubahan kuota tambahan.',
                     'paid' => false,
                 ];
             }
 
-            // Status masih pending (jangan turunkan status jika pesanan sudah Dibayar — BR-04 poin 5)
-            if ($lockedOrder->status === Order::STATUS_WAITING_PAYMENT) {
+            // AC-23 & BR-04 poin 5: Out-of-order pending diabaikan jika order sudah bukan Menunggu Pembayaran
+            if ($lockedOrder->status === Order::STATUS_WAITING_PAYMENT && !$lockedPayment->isMidtransPaid()) {
                 $lockedPayment->update([
                     'payment_type' => $paymentType,
                     'midtrans_transaction_id' => $transactionId,
@@ -391,7 +578,8 @@ class MidtransService
     }
 
     /**
-     * Verifikasi SHA512 signature_key dari Midtrans Notification (siap dipakai T-09).
+     * Verifikasi SHA512 signature_key dari Midtrans Notification (AC-35).
+     * Mendukung MIDTRANS_SIGNATURE_KEY (UI Midtrans terbaru) maupun MIDTRANS_SERVER_KEY (akun standar).
      */
     public function verifySignatureKey(array $payload): bool
     {
@@ -399,15 +587,28 @@ class MidtransService
         $statusCode = (string) ($payload['status_code'] ?? '');
         $grossAmount = (string) ($payload['gross_amount'] ?? '');
         $signatureKey = (string) ($payload['signature_key'] ?? '');
-        $serverKey = (string) config('midtrans.server_key');
 
-        if ($orderId === '' || $statusCode === '' || $grossAmount === '' || $signatureKey === '' || $serverKey === '') {
+        if ($orderId === '' || $statusCode === '' || $grossAmount === '' || $signatureKey === '') {
             return false;
         }
 
-        $expected = hash('sha512', $orderId . $statusCode . $grossAmount . $serverKey);
+        $candidateKeys = array_values(array_unique(array_filter([
+            trim((string) config('midtrans.signature_key')),
+            trim((string) config('midtrans.server_key')),
+        ], fn (string $k) => $k !== '')));
 
-        return hash_equals($expected, $signatureKey);
+        if (empty($candidateKeys)) {
+            return false;
+        }
+
+        foreach ($candidateKeys as $secretKey) {
+            $expected = hash('sha512', $orderId . $statusCode . $grossAmount . $secretKey);
+            if (hash_equals($expected, $signatureKey)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function parseWibTimestamp(?string $timestamp): Carbon
@@ -421,6 +622,29 @@ class MidtransService
         }
 
         return now('Asia/Jakarta');
+    }
+
+    /**
+     * Lepas kuota dan tandai kedaluwarsa secara idempoten (digunakan Webhook expire & Scheduler fallback AC-12).
+     */
+    public function expireOrderIfOverdue(Order $order, string $reason): bool
+    {
+        return DB::transaction(function () use ($order, $reason): bool {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()
+                ->with('items')
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedOrder->status !== Order::STATUS_WAITING_PAYMENT || now()->lte($lockedOrder->payment_deadline)) {
+                return false;
+            }
+
+            $this->expireOrderAndReleaseQuota($lockedOrder, $reason);
+
+            return true;
+        });
     }
 
     /**

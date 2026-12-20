@@ -40,6 +40,16 @@ class MidtransSignatureTest extends TestCase
             'gross_amount' => '1000.00',
             'signature_key' => $validSig,
         ]));
+
+        // Mendukung Signature Secret Key terpisah pada UI Midtrans terbaru
+        config()->set('midtrans.signature_key', 'Mid-sig-SECRET-NEW-UI-999');
+        $sigWithSecretKey = hash('sha512', $orderId . $statusCode . $grossAmount . 'Mid-sig-SECRET-NEW-UI-999');
+        $this->assertTrue($service->verifySignatureKey([
+            'order_id' => $orderId,
+            'status_code' => $statusCode,
+            'gross_amount' => $grossAmount,
+            'signature_key' => $sigWithSecretKey,
+        ]));
     }
 
     public function test_payment_model_midtrans_status_helpers_behave_accurately(): void

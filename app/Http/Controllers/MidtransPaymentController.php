@@ -91,4 +91,27 @@ class MidtransPaymentController extends Controller
             return back()->with('error', $e->getMessage());
         }
     }
+
+    /**
+     * Endpoint server-to-server Webhook / Callback Midtrans (FR-05B: AC-12, AC-23, AC-35, AC-37).
+     */
+    public function callback(Request $request): JsonResponse
+    {
+        try {
+            $result = $this->midtransService->handleNotification($request->all(), $request->ip());
+
+            return response()->json([
+                'status' => 'ok',
+                'message' => $result['message'],
+                'order_number' => $result['order']->order_number,
+                'order_status' => $result['order']->status,
+                'transaction_status' => $result['transaction_status'],
+            ], 200);
+        } catch (HttpException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], $e->getStatusCode());
+        }
+    }
 }
