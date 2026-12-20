@@ -110,6 +110,7 @@
                                     id="btn-midtrans-pay"
                                     data-pay-url="{{ route('orders.pay', $order) }}"
                                     data-sync-url="{{ route('orders.sync-payment', $order) }}"
+                                    data-status-url="{{ route('orders.status', $order) }}"
                                     class="flex-1 px-5 py-3 rounded-lg bg-brand hover:bg-brand-dark disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold transition">
                                 {{ $hasFailedAttempt ? 'Bayar Ulang via Midtrans Demo' : 'Bayar Sekarang (Midtrans Demo)' }}
                             </button>
@@ -362,6 +363,33 @@
                         payBtn.textContent = originalText;
                     }
                 });
+
+                // Auto-polling lokal ringan tiap 3 detik (0 request ke Midtrans) agar halaman otomatis refresh begitu Webhook masuk
+                const statusUrl = payBtn.dataset.statusUrl;
+                if (statusUrl) {
+                    const pollTimer = setInterval(async () => {
+                        if (document.hidden) return;
+                        try {
+                            const res = await fetch(statusUrl, {
+                                headers: { 'Accept': 'application/json' },
+                            });
+                            if (!res.ok) return;
+                            const data = await res.json();
+                            if (data.order_status && data.order_status !== 'menunggu_pembayaran') {
+                                clearInterval(pollTimer);
+                                showFeedback(
+                                    data.paid ? 'success' : 'info',
+                                    data.paid
+                                        ? 'Pembayaran diterima via Webhook Midtrans! Memperbarui halaman...'
+                                        : `Status pesanan diperbarui menjadi ${data.order_status_label}. Memperbarui halaman...`
+                                );
+                                setTimeout(() => window.location.reload(), 600);
+                            }
+                        } catch (e) {
+                            // abaikan error jaringan sementara saat polling
+                        }
+                    }, 3000);
+                }
             })();
         </script>
     @endif

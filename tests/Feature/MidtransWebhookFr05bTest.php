@@ -179,6 +179,17 @@ class MidtransWebhookFr05bTest extends TestCase
 
         $this->assertEquals(Order::STATUS_PAID, $order->fresh()->status);
         $this->assertEquals(Payment::TX_SETTLEMENT, $payment->fresh()->transaction_status);
+
+        // 4. Endpoint polling status lokal milik pemilik mengembalikan paid=true; pelanggan lain ditolak 403
+        $this->actingAs($this->siti)
+            ->getJson(route('orders.status', $order))
+            ->assertOk()
+            ->assertJson(['order_status' => Order::STATUS_PAID, 'paid' => true]);
+
+        $rina = User::where('email', 'rina@pegawai.id')->firstOrFail();
+        $this->actingAs($rina)
+            ->getJson(route('orders.status', $order))
+            ->assertForbidden();
     }
 
     public function test_ac12_webhook_expire_and_scheduler_release_quota_exactly_once_and_block_new_snap_token(): void

@@ -93,6 +93,27 @@ class MidtransPaymentController extends Controller
     }
 
     /**
+     * Polling ringan status pesanan lokal (0 call ke Midtrans API) agar UI otomatis update
+     * segera setelah Webhook Midtrans masuk di belakang layar.
+     */
+    public function status(Request $request, Order $order): JsonResponse
+    {
+        abort_unless($order->user_id === $request->user()->id, 403);
+
+        return response()->json([
+            'order_status' => $order->status,
+            'order_status_label' => $order->statusLabel(),
+            'paid' => in_array($order->status, [
+                Order::STATUS_PAID,
+                Order::STATUS_IN_PRODUCTION,
+                Order::STATUS_SHIPPED,
+                Order::STATUS_COMPLETED,
+            ], true),
+            'paid_at' => $order->paid_at?->timezone('Asia/Jakarta')->format('d M Y, H:i') . ($order->paid_at ? ' WIB' : ''),
+        ]);
+    }
+
+    /**
      * Endpoint server-to-server Webhook / Callback Midtrans (FR-05B: AC-12, AC-23, AC-35, AC-37).
      */
     public function callback(Request $request): JsonResponse

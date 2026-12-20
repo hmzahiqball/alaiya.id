@@ -44,6 +44,7 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/pesanan-saya', [CustomerOrderController::class, 'index'])->name('orders.index');
     Route::get('/pesanan-saya/{order}', [CustomerOrderController::class, 'show'])->name('orders.show');
+    Route::get('/pesanan-saya/{order}/status', [MidtransPaymentController::class, 'status'])->name('orders.status');
     Route::post('/pesanan-saya/{order}/bayar', [MidtransPaymentController::class, 'createSnapToken'])->name('orders.pay');
     Route::post('/pesanan-saya/{order}/cek-pembayaran', [MidtransPaymentController::class, 'syncStatus'])->name('orders.sync-payment');
     Route::post('/pesanan-saya/{order}/bukti', [CustomerOrderController::class, 'uploadProof'])->name('orders.proof');
