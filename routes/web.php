@@ -33,7 +33,9 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/keranjang', [CheckoutController::class, 'index'])->name('checkout.index');
     Route::post('/keranjang/tambah', [CheckoutController::class, 'add'])->name('checkout.add');
+    Route::patch('/keranjang/item/{variantId}', [CheckoutController::class, 'updateQuantity'])->name('checkout.update-qty');
     Route::get('/keranjang/hapus/{variantId}', [CheckoutController::class, 'remove'])->name('checkout.remove');
+    Route::delete('/keranjang', [CheckoutController::class, 'clear'])->name('checkout.clear');
     Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
 
     Route::get('/pesanan-saya', [CustomerOrderController::class, 'index'])->name('orders.index');

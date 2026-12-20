@@ -37,33 +37,38 @@ class OrderService
                 throw ValidationException::withMessages(['cart' => 'Produk sudah tidak aktif.']);
             }
 
-            if ($batch->status !== 'open' || !now()->between($batch->start_at, $batch->end_at)) {
-                throw ValidationException::withMessages(['cart' => 'Batch PO sudah ditutup atau di luar periode pemesanan.']);
+            if (now()->lt($batch->start_at)) {
+                throw ValidationException::withMessages(['cart' => 'Periode pemesanan Batch PO ini belum dimulai (AC-33).']);
             }
 
-            $totalQty = collect($items)->sum('quantity');
+            if ($batch->status !== 'open' || now()->gt($batch->end_at)) {
+                throw ValidationException::withMessages(['cart' => 'Batch PO sudah ditutup atau di luar periode pemesanan (AC-09).']);
+            }
+
+            $totalQty = collect($items)->sum(fn ($i) => (int) ($i['quantity'] ?? 0));
             if ($totalQty <= 0) {
                 throw ValidationException::withMessages(['cart' => 'Jumlah pesanan harus lebih dari 0.']);
-            }
-
-            if ($batch->remainingQuota() < $totalQty) {
-                throw ValidationException::withMessages([
-                    'cart' => 'Kuota batch tidak mencukupi. Sisa kuota saat ini: ' . $batch->remainingQuota() . ' pcs.',
-                ]);
             }
 
             $subtotal = 0;
             $preparedItems = [];
 
             foreach ($items as $item) {
+                // BR-06 & AC-09: Pastikan tidak ada item dari batch lain di dalam payload keranjang
+                if (isset($item['batch_id']) && (int) $item['batch_id'] !== (int) $batch->id) {
+                    throw ValidationException::withMessages(['cart' => 'Satu pesanan tidak boleh memuat barang dari dua batch PO berbeda (BR-06 / AC-09).']);
+                }
+
                 $variant = ProductVariant::query()
-                    ->whereKey($item['variant_id'])
-                    ->where('product_id', $batch->product_id)
-                    ->where('is_active', true)
+                    ->whereKey($item['variant_id'] ?? null)
                     ->first();
 
-                if (!$variant) {
-                    throw ValidationException::withMessages(['cart' => 'Salah satu varian sudah tidak aktif atau tidak sesuai batch.']);
+                if (!$variant || (int) $variant->product_id !== (int) $batch->product_id) {
+                    throw ValidationException::withMessages(['cart' => 'Satu pesanan tidak boleh memuat varian dari produk/batch PO berbeda (BR-06 / AC-09).']);
+                }
+
+                if (!$variant->is_active) {
+                    throw ValidationException::withMessages(['cart' => "Varian warna '{$variant->color_name}' sudah tidak aktif (AC-32)."]);
                 }
 
                 $qty = (int) $item['quantity'];
@@ -81,9 +86,21 @@ class OrderService
                 ];
             }
 
+            // AC-08: Kunci baris po_batches (lockForUpdate) mencegah overbooking saat 2 pelanggan checkout bersamaan
+            if ($batch->remainingQuota() < $totalQty) {
+                throw ValidationException::withMessages([
+                    'cart' => 'Kuota batch tidak mencukupi. Sisa kuota saat ini: ' . $batch->remainingQuota() . ' pcs (AC-08).',
+                ]);
+            }
+
             $batch->increment('allocated_units', $totalQty);
 
-            $orderNumber = 'PO-' . now()->format('Y') . '-' . str_pad((string) (Order::max('id') + 1), 3, '0', STR_PAD_LEFT);
+            $seq = (int) Order::max('id') + 1;
+            do {
+                $orderNumber = 'PO-' . now()->format('Y') . '-' . str_pad((string) $seq, 3, '0', STR_PAD_LEFT);
+                $seq++;
+            } while (Order::where('order_number', $orderNumber)->exists());
+
             $shippingCost = self::FLAT_SHIPPING_COST;
 
             $order = Order::create([
