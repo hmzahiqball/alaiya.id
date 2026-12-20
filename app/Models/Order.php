@@ -30,6 +30,14 @@ class Order extends Model
         self::STATUS_EXPIRED => 'Kedaluwarsa',
     ];
 
+    public const TRACKING_STEPS = [
+        self::STATUS_WAITING_PAYMENT => '1. Menunggu Pembayaran',
+        self::STATUS_PAID => '2. Dibayar',
+        self::STATUS_IN_PRODUCTION => '3. Diproduksi',
+        self::STATUS_SHIPPED => '4. Dikirim',
+        self::STATUS_COMPLETED => '5. Selesai',
+    ];
+
     protected $fillable = [
         'order_number', 'user_id', 'po_batch_id', 'recipient_name',
         'recipient_phone', 'shipping_address', 'postal_code', 'courier',
@@ -86,5 +94,20 @@ class Order extends Model
     public function totalQuantity(): int
     {
         return (int) $this->items->sum('quantity');
+    }
+
+    public function canConfirmReceipt(): bool
+    {
+        return $this->status === self::STATUS_SHIPPED;
+    }
+
+    public function isWaitingPayment(): bool
+    {
+        return $this->status === self::STATUS_WAITING_PAYMENT;
+    }
+
+    public function isTerminated(): bool
+    {
+        return in_array($this->status, [self::STATUS_CANCELLED, self::STATUS_EXPIRED], true);
     }
 }

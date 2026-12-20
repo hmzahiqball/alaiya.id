@@ -281,6 +281,42 @@ class OrderService
         });
     }
 
+    public function confirmReceipt(Order $order, User $customer): Order
+    {
+        return DB::transaction(function () use ($order, $customer): Order {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedOrder->user_id !== $customer->id) {
+                abort(403, 'Anda tidak memiliki akses untuk mengonfirmasi pesanan ini.');
+            }
+
+            if ($lockedOrder->status !== Order::STATUS_SHIPPED) {
+                throw ValidationException::withMessages([
+                    'status' => 'Konfirmasi "Pesanan Diterima" hanya dapat dilakukan saat status pesanan adalah Dikirim.',
+                ]);
+            }
+
+            $lockedOrder->update([
+                'status' => Order::STATUS_COMPLETED,
+            ]);
+
+            OrderStatusHistory::create([
+                'order_id' => $lockedOrder->id,
+                'from_status' => Order::STATUS_SHIPPED,
+                'to_status' => Order::STATUS_COMPLETED,
+                'changed_by' => $customer->id,
+                'note' => 'Pelanggan mengonfirmasi pesanan telah diterima.',
+                'created_at' => now(),
+            ]);
+
+            return $lockedOrder->fresh();
+        });
+    }
+
     private function releaseQuotaAndTerminate(Order $lockedOrder, string $targetStatus, ?int $actorId, string $reason): void
     {
         $batch = PoBatch::query()->whereKey($lockedOrder->po_batch_id)->lockForUpdate()->firstOrFail();

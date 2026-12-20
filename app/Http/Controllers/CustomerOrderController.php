@@ -33,6 +33,17 @@ class CustomerOrderController extends Controller
         return view('customer.orders.show', compact('order'));
     }
 
+    public function confirmReceipt(Request $request, Order $order, OrderService $orderService): RedirectResponse
+    {
+        abort_unless($order->user_id === $request->user()->id, 403);
+
+        $orderService->confirmReceipt($order, $request->user());
+
+        return redirect()
+            ->route('orders.show', $order)
+            ->with('success', 'Pesanan berhasil dikonfirmasi telah diterima. Terima kasih telah berbelanja di alaiya.id!');
+    }
+
     public function uploadProof(Request $request, Order $order, OrderService $orderService): RedirectResponse
     {
         abort_unless($order->user_id === $request->user()->id, 403);

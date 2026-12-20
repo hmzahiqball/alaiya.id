@@ -38,11 +38,13 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/pesanan-saya', [CustomerOrderController::class, 'index'])->name('orders.index');
     Route::get('/pesanan-saya/{order}', [CustomerOrderController::class, 'show'])->name('orders.show');
+    Route::post('/pesanan-saya/{order}/terima', [CustomerOrderController::class, 'confirmReceipt'])->name('orders.receive');
     Route::post('/pesanan-saya/{order}/bukti', [CustomerOrderController::class, 'uploadProof'])->name('orders.proof');
     Route::get('/pembayaran/{payment}/bukti', [CustomerOrderController::class, 'proofFile'])->name('payments.proof');
 
     Route::get('/live-chat', [ChatController::class, 'index'])->name('chat.index');
     Route::post('/live-chat', [ChatController::class, 'send'])->name('chat.send');
+
 });
 
 // Admin operational routes (BR-01)
