@@ -497,16 +497,21 @@ class MidtransService
 
     private function httpClient(string $serverKey): PendingRequest
     {
-        $client = Http::withBasicAuth($serverKey, '')
-            ->acceptJson()
-            ->timeout(15);
+        $options = [
+            // Paksa IPv4 agar DNS lookup cURL di Windows/ISP lokal tidak kena timeout IPv6 (cURL error 28)
+            'force_ip_resolve' => 'v4',
+        ];
 
         $caBundle = $this->resolveCaBundle();
         if ($caBundle !== null) {
-            $client = $client->withOptions(['verify' => $caBundle]);
+            $options['verify'] = $caBundle;
         }
 
-        return $client;
+        return Http::withBasicAuth($serverKey, '')
+            ->acceptJson()
+            ->connectTimeout(15)
+            ->timeout(25)
+            ->withOptions($options);
     }
 
     private function resolveCaBundle(): ?string
