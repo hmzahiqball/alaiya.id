@@ -8,6 +8,7 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\CheckoutController;
 use App\Http\Controllers\CustomerOrderController;
+use App\Http\Controllers\MidtransPaymentController;
 use Illuminate\Support\Facades\Route;
 
 // Public routes
@@ -40,6 +41,8 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/pesanan-saya', [CustomerOrderController::class, 'index'])->name('orders.index');
     Route::get('/pesanan-saya/{order}', [CustomerOrderController::class, 'show'])->name('orders.show');
+    Route::post('/pesanan-saya/{order}/bayar', [MidtransPaymentController::class, 'createSnapToken'])->name('orders.pay');
+    Route::post('/pesanan-saya/{order}/cek-pembayaran', [MidtransPaymentController::class, 'syncStatus'])->name('orders.sync-payment');
     Route::post('/pesanan-saya/{order}/bukti', [CustomerOrderController::class, 'uploadProof'])->name('orders.proof');
     Route::get('/pembayaran/{payment}/bukti', [CustomerOrderController::class, 'proofFile'])->name('payments.proof');
 
