@@ -17,7 +17,7 @@ class CustomerOrderController extends Controller
     {
         $orders = Order::query()
             ->where('user_id', $request->user()->id)
-            ->with(['batch.product', 'items'])
+            ->with(['batch', 'items'])
             ->orderByDesc('id')
             ->get();
 
@@ -28,7 +28,7 @@ class CustomerOrderController extends Controller
     {
         abort_unless($order->user_id === $request->user()->id, 403);
 
-        $order->load(['batch.product', 'items', 'payments', 'histories.actor']);
+        $order->load(['batch', 'items', 'histories.actor']);
 
         return view('customer.orders.show', compact('order'));
     }

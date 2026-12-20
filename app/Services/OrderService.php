@@ -281,18 +281,16 @@ class OrderService
         });
     }
 
-    public function confirmReceipt(Order $order, User $customer): Order
+    public function confirmReceipt(Order $order, User $customer): void
     {
-        return DB::transaction(function () use ($order, $customer): Order {
+        DB::transaction(function () use ($order, $customer): void {
             /** @var Order $lockedOrder */
             $lockedOrder = Order::query()
                 ->whereKey($order->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($lockedOrder->user_id !== $customer->id) {
-                abort(403, 'Anda tidak memiliki akses untuk mengonfirmasi pesanan ini.');
-            }
+            abort_unless($lockedOrder->user_id === $customer->id, 403);
 
             if ($lockedOrder->status !== Order::STATUS_SHIPPED) {
                 throw ValidationException::withMessages([
@@ -312,8 +310,6 @@ class OrderService
                 'note' => 'Pelanggan mengonfirmasi pesanan telah diterima.',
                 'created_at' => now(),
             ]);
-
-            return $lockedOrder->fresh();
         });
     }
 

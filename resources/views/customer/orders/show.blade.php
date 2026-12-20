@@ -36,10 +36,9 @@
         {{-- 5-Step Progress Bar (Skema Midtrans) --}}
         <div class="bg-white rounded-2xl border border-zinc-200 p-5 overflow-x-auto space-y-4">
             <div class="flex items-center justify-between gap-2 min-w-[600px]">
-                @foreach($steps as $key => $label)
+                @foreach($steps as $label)
                     @php
-                        $idx = array_search($key, $keys, true);
-                        $active = !$order->isTerminated() && $currentIdx !== false && $idx <= $currentIdx;
+                        $active = !$order->isTerminated() && $currentIdx !== false && $loop->index <= $currentIdx;
                     @endphp
                     <span class="px-3.5 py-1.5 rounded-full text-xs font-semibold {{ $active ? 'bg-brand text-white' : 'bg-zinc-100 text-zinc-500' }}">
                         {{ $label }}
@@ -86,18 +85,10 @@
                         <h2 class="font-display font-bold text-lg text-zinc-900">Ringkasan Tagihan & Pembayaran</h2>
                         <div class="rounded-xl bg-zinc-50 border border-zinc-200 p-4 text-sm space-y-1.5">
                             <div class="flex justify-between">
-                                <span class="text-zinc-500">Subtotal Produk</span>
-                                <span class="font-medium text-zinc-900">Rp {{ number_format($order->subtotal, 0, ',', '.') }}</span>
-                            </div>
-                            <div class="flex justify-between">
-                                <span class="text-zinc-500">Ongkos Kirim ({{ $order->courier }})</span>
-                                <span class="font-medium text-zinc-900">Rp {{ number_format($order->shipping_cost, 0, ',', '.') }}</span>
-                            </div>
-                            <div class="flex justify-between pt-2 border-t border-zinc-200">
                                 <span class="font-semibold text-zinc-900">Total Tagihan</span>
                                 <span class="font-bold text-brand">Rp {{ number_format($order->total_amount, 0, ',', '.') }}</span>
                             </div>
-                            <div class="flex justify-between pt-1">
+                            <div class="flex justify-between">
                                 <span class="text-zinc-500">Tenggat Pembayaran</span>
                                 <span class="font-semibold text-amber-700">
                                     {{ $order->payment_deadline->timezone('Asia/Jakarta')->format('d M Y, H:i') }} WIB
