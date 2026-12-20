@@ -7,6 +7,7 @@ use App\Models\OrderStatusHistory;
 use App\Models\Payment;
 use App\Models\PoBatch;
 use App\Models\User;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -67,10 +68,8 @@ class MidtransService
 
             $payload = $this->buildSnapPayload($lockedOrder, $midtransOrderId);
 
-            $response = Http::withBasicAuth($serverKey, '')
-                ->acceptJson()
+            $response = $this->httpClient($serverKey)
                 ->asJson()
-                ->timeout(15)
                 ->post((string) config('midtrans.snap_url'), $payload);
 
             if (!$response->successful()) {
@@ -145,9 +144,7 @@ class MidtransService
 
         $endpoint = rtrim((string) config('midtrans.core_api_url'), '/') . '/' . urlencode((string) $latestPayment->midtrans_order_id) . '/status';
 
-        $response = Http::withBasicAuth($serverKey, '')
-            ->acceptJson()
-            ->timeout(15)
+        $response = $this->httpClient($serverKey)
             ->get($endpoint);
 
         // 404 dari Midtrans berarti pelanggan membuka pop-up Snap namun belum memilih kanal pembayaran
@@ -496,6 +493,49 @@ class MidtransService
                 'duration' => $remainingMinutes,
             ],
         ];
+    }
+
+    private function httpClient(string $serverKey): PendingRequest
+    {
+        $client = Http::withBasicAuth($serverKey, '')
+            ->acceptJson()
+            ->timeout(15);
+
+        $caBundle = $this->resolveCaBundle();
+        if ($caBundle !== null) {
+            $client = $client->withOptions(['verify' => $caBundle]);
+        }
+
+        return $client;
+    }
+
+    private function resolveCaBundle(): ?string
+    {
+        $configured = config('midtrans.ca_bundle');
+        if (is_string($configured) && $configured !== '' && is_file($configured)) {
+            return $configured;
+        }
+
+        // Jika php.ini sudah memiliki curl.cainfo / openssl.cafile yang valid, pakai default PHP
+        $phpCurlCa = (string) ini_get('curl.cainfo');
+        $phpOpensslCa = (string) ini_get('openssl.cafile');
+        if (($phpCurlCa !== '' && is_file($phpCurlCa)) || ($phpOpensslCa !== '' && is_file($phpOpensslCa))) {
+            return null;
+        }
+
+        // Fallback otomatis CA bundle sistem (mengatasi cURL error 60 bawaan XAMPP Windows tanpa mematikan SSL)
+        foreach ([
+            'C:/Program Files/Git/mingw64/etc/ssl/certs/ca-bundle.crt',
+            'C:/xampp/php/extras/ssl/cacert.pem',
+            'C:/xampp/apache/bin/curl-ca-bundle.crt',
+            base_path('vendor/composer/ca-bundle/res/cacert.pem'),
+        ] as $candidate) {
+            if (is_file($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     private function expireOrderAndReleaseQuota(Order $lockedOrder, string $reason): void

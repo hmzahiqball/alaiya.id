@@ -19,4 +19,5 @@ return [
         ? 'https://api.midtrans.com/v2'
         : 'https://api.sandbox.midtrans.com/v2',
     'simulator_url' => 'https://simulator.sandbox.midtrans.com/',
+    'ca_bundle' => env('MIDTRANS_CA_BUNDLE'),
 ];
