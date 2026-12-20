@@ -28,7 +28,7 @@ class CustomerOrderController extends Controller
     {
         abort_unless($order->user_id === $request->user()->id, 403);
 
-        $order->load(['batch', 'items', 'histories.actor']);
+        $order->load(['batch', 'items', 'payments', 'histories.actor']);
 
         return view('customer.orders.show', compact('order'));
     }

@@ -42,13 +42,14 @@ class Order extends Model
         'order_number', 'user_id', 'po_batch_id', 'recipient_name',
         'recipient_phone', 'shipping_address', 'postal_code', 'courier',
         'shipping_cost', 'subtotal', 'total_amount', 'payment_deadline',
-        'status', 'tracking_number', 'cancellation_reason',
+        'paid_at', 'status', 'tracking_number', 'cancellation_reason',
     ];
 
     protected function casts(): array
     {
         return [
             'payment_deadline' => 'datetime',
+            'paid_at' => 'datetime',
             'shipping_cost' => 'integer',
             'subtotal' => 'integer',
             'total_amount' => 'integer',
@@ -89,6 +90,32 @@ class Order extends Model
     {
         return in_array($this->status, [self::STATUS_WAITING_PAYMENT, self::STATUS_NEEDS_REVISION], true)
             && now()->lte($this->payment_deadline);
+    }
+
+    public function canPayWithMidtrans(): bool
+    {
+        return $this->status === self::STATUS_WAITING_PAYMENT
+            && now()->lte($this->payment_deadline);
+    }
+
+    public function hasFailedMidtransAttempt(): bool
+    {
+        $payments = $this->relationLoaded('payments')
+            ? $this->payments
+            : $this->payments()->get();
+
+        $latestMidtrans = $payments->first(fn (Payment $p) => filled($p->midtrans_order_id));
+
+        return $latestMidtrans !== null && $latestMidtrans->isMidtransFailed();
+    }
+
+    public function latestMidtransPayment(): ?Payment
+    {
+        $payments = $this->relationLoaded('payments')
+            ? $this->payments
+            : $this->payments()->get();
+
+        return $payments->first(fn (Payment $p) => filled($p->midtrans_order_id));
     }
 
     public function totalQuantity(): int

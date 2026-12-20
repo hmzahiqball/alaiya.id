@@ -8,6 +8,7 @@ use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\CheckoutController;
 use App\Http\Controllers\CustomerOrderController;
+use App\Http\Controllers\MidtransPaymentController;
 use Illuminate\Support\Facades\Route;
 
 // Public routes
@@ -16,6 +17,9 @@ Route::get('/katalog', [CatalogController::class, 'index'])->name('catalog.index
 Route::get('/produk/{product:slug}', [CatalogController::class, 'show'])->name('catalog.show');
 Route::get('/tentang', [CatalogController::class, 'about'])->name('about');
 Route::get('/panduan', [CatalogController::class, 'guide'])->name('guide');
+
+// Midtrans Server-to-Server Webhook (BR-01, FR-05B: tanpa session auth & tanpa CSRF, wajib SHA512 signature_key)
+Route::post('/midtrans/callback', [MidtransPaymentController::class, 'callback'])->name('midtrans.callback');
 
 // Auth routes
 Route::middleware('guest')->group(function () {
@@ -33,11 +37,16 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/keranjang', [CheckoutController::class, 'index'])->name('checkout.index');
     Route::post('/keranjang/tambah', [CheckoutController::class, 'add'])->name('checkout.add');
+    Route::patch('/keranjang/item/{variantId}', [CheckoutController::class, 'updateQuantity'])->name('checkout.update-qty');
     Route::get('/keranjang/hapus/{variantId}', [CheckoutController::class, 'remove'])->name('checkout.remove');
+    Route::delete('/keranjang', [CheckoutController::class, 'clear'])->name('checkout.clear');
     Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
 
     Route::get('/pesanan-saya', [CustomerOrderController::class, 'index'])->name('orders.index');
     Route::get('/pesanan-saya/{order}', [CustomerOrderController::class, 'show'])->name('orders.show');
+    Route::get('/pesanan-saya/{order}/status', [MidtransPaymentController::class, 'status'])->name('orders.status');
+    Route::post('/pesanan-saya/{order}/bayar', [MidtransPaymentController::class, 'createSnapToken'])->name('orders.pay');
+    Route::post('/pesanan-saya/{order}/cek-pembayaran', [MidtransPaymentController::class, 'syncStatus'])->name('orders.sync-payment');
     Route::post('/pesanan-saya/{order}/terima', [CustomerOrderController::class, 'confirmReceipt'])->name('orders.receive');
     Route::post('/pesanan-saya/{order}/bukti', [CustomerOrderController::class, 'uploadProof'])->name('orders.proof');
     Route::get('/pembayaran/{payment}/bukti', [CustomerOrderController::class, 'proofFile'])->name('payments.proof');

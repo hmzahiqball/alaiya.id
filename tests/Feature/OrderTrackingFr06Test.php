@@ -92,8 +92,8 @@ class OrderTrackingFr06Test extends TestCase
         $this->actingAs($siti)
             ->get(route('orders.show', $order))
             ->assertOk()
-            ->assertSee('Ringkasan Tagihan & Pembayaran', false)
-            ->assertSee('Midtrans Snap')
+            ->assertSee('Pembayaran via Midtrans Demo (Sandbox)')
+            ->assertSee('Cek Status Pembayaran')
             ->assertSee('WIB')
             ->assertDontSee('Pembayaran Manual & Unggah Bukti', false)
             ->assertDontSee('Pesanan Diterima');
