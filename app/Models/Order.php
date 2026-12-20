@@ -42,7 +42,7 @@ class Order extends Model
         'order_number', 'user_id', 'po_batch_id', 'recipient_name',
         'recipient_phone', 'shipping_address', 'postal_code', 'courier',
         'shipping_cost', 'subtotal', 'total_amount', 'payment_deadline',
-        'paid_at', 'status', 'tracking_number', 'cancellation_reason',
+        'paid_at', 'status', 'tracking_number', 'shipped_at', 'cancellation_reason',
     ];
 
     protected function casts(): array
@@ -50,6 +50,7 @@ class Order extends Model
         return [
             'payment_deadline' => 'datetime',
             'paid_at' => 'datetime',
+            'shipped_at' => 'datetime',
             'shipping_cost' => 'integer',
             'subtotal' => 'integer',
             'total_amount' => 'integer',
@@ -136,5 +137,12 @@ class Order extends Model
     public function isTerminated(): bool
     {
         return in_array($this->status, [self::STATUS_CANCELLED, self::STATUS_EXPIRED], true);
+    }
+
+    public function canAdminCompleteFallback(): bool
+    {
+        return $this->status === self::STATUS_SHIPPED
+            && $this->shipped_at !== null
+            && $this->shipped_at->copy()->addDays(7)->lte(now());
     }
 }

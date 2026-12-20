@@ -11,6 +11,7 @@ use App\Models\ProductVariant;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class OrderService
 {
@@ -240,60 +241,201 @@ class OrderService
         });
     }
 
+    public function startBatchProduction(PoBatch $batch, User $admin): int
+    {
+        return DB::transaction(function () use ($batch, $admin): int {
+            /** @var PoBatch $lockedBatch */
+            $lockedBatch = PoBatch::query()
+                ->whereKey($batch->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedBatch->status !== 'closed') {
+                throw ValidationException::withMessages([
+                    'batch' => 'Produksi batch hanya dapat dimulai setelah batch berstatus Ditutup (BR-05 / AC-16).',
+                ]);
+            }
+
+            $hasPendingInBatch = Order::query()
+                ->where('po_batch_id', $lockedBatch->id)
+                ->whereIn('status', [
+                    Order::STATUS_WAITING_PAYMENT,
+                    Order::STATUS_WAITING_VERIFICATION,
+                    Order::STATUS_NEEDS_REVISION,
+                ])
+                ->lockForUpdate()
+                ->exists();
+
+            if ($hasPendingInBatch) {
+                throw ValidationException::withMessages([
+                    'batch' => 'Masih ada pesanan Menunggu Pembayaran pada batch ini. Putuskan seluruh pembayaran tertunda terlebih dahulu (BR-05 / AC-16).',
+                ]);
+            }
+
+            $paidOrders = Order::query()
+                ->where('po_batch_id', $lockedBatch->id)
+                ->where('status', Order::STATUS_PAID)
+                ->lockForUpdate()
+                ->get();
+
+            if ($paidOrders->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'batch' => 'Tidak ada pesanan berstatus Dibayar yang siap dipindahkan ke Diproduksi pada batch ini.',
+                ]);
+            }
+
+            foreach ($paidOrders as $paidOrder) {
+                $paidOrder->update(['status' => Order::STATUS_IN_PRODUCTION]);
+
+                OrderStatusHistory::create([
+                    'order_id' => $paidOrder->id,
+                    'from_status' => Order::STATUS_PAID,
+                    'to_status' => Order::STATUS_IN_PRODUCTION,
+                    'changed_by' => $admin->id,
+                    'note' => "Produksi batch {$lockedBatch->batch_code} dimulai oleh Admin.",
+                ]);
+            }
+
+            return $paidOrders->count();
+        });
+    }
+
+    public function cancelOrderByAdmin(
+        Order $order,
+        User $admin,
+        string $reason,
+        MidtransService $midtransService
+    ): void {
+        if (in_array($order->status, [
+            Order::STATUS_PAID,
+            Order::STATUS_IN_PRODUCTION,
+            Order::STATUS_SHIPPED,
+            Order::STATUS_COMPLETED,
+        ], true)) {
+            throw ValidationException::withMessages([
+                'status' => 'Pembatalan ditolak: pesanan yang sudah dibayar menunggu kebijakan refund dari owner (BR-09 / FB-06).',
+            ]);
+        }
+
+        if (in_array($order->status, [Order::STATUS_CANCELLED, Order::STATUS_EXPIRED], true)) {
+            throw ValidationException::withMessages([
+                'status' => 'Pesanan ini sudah berstatus ' . $order->statusLabel() . ' dan tidak dapat dibatalkan ulang (AC-17).',
+            ]);
+        }
+
+        if ($order->status !== Order::STATUS_WAITING_PAYMENT) {
+            throw ValidationException::withMessages([
+                'status' => 'Hanya pesanan berstatus Menunggu Pembayaran yang dapat dibatalkan oleh Admin (BR-09).',
+            ]);
+        }
+
+        try {
+            $gateway = $midtransService->cancelTransaction($order, $admin);
+        } catch (HttpException $e) {
+            throw ValidationException::withMessages(['status' => $e->getMessage()]);
+        }
+
+        if (!$gateway['cancelled']) {
+            throw ValidationException::withMessages(['status' => $gateway['message']]);
+        }
+
+        DB::transaction(function () use ($order, $admin, $reason): void {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()
+                ->with('items')
+                ->whereKey($order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedOrder->status !== Order::STATUS_WAITING_PAYMENT) {
+                throw ValidationException::withMessages([
+                    'status' => 'Status pesanan telah berubah menjadi ' . $lockedOrder->statusLabel() . '; pembatalan ditolak.',
+                ]);
+            }
+
+            $this->releaseQuotaAndTerminate($lockedOrder, Order::STATUS_CANCELLED, $admin->id, $reason);
+        });
+    }
+
     public function advanceFulfillment(
         Order $order,
         User $admin,
         string $targetStatus,
         ?string $courier = null,
-        ?string $trackingNumber = null
+        ?string $trackingNumber = null,
+        ?string $note = null
     ): void {
-        DB::transaction(function () use ($order, $admin, $targetStatus, $courier, $trackingNumber) {
-            $lockedOrder = Order::query()->with('batch')->whereKey($order->id)->lockForUpdate()->firstOrFail();
+        DB::transaction(function () use ($order, $admin, $targetStatus, $courier, $trackingNumber, $note): void {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedOrder->status === Order::STATUS_PAID && $targetStatus === Order::STATUS_IN_PRODUCTION) {
+                throw ValidationException::withMessages([
+                    'status' => 'Pemindahan ke Diproduksi wajib dilakukan sekaligus per batch melalui tombol "Mulai Produksi Batch" (BR-05).',
+                ]);
+            }
 
             $allowedTransitions = [
-                Order::STATUS_PAID => Order::STATUS_IN_PRODUCTION,
                 Order::STATUS_IN_PRODUCTION => Order::STATUS_SHIPPED,
                 Order::STATUS_SHIPPED => Order::STATUS_COMPLETED,
             ];
 
             if (($allowedTransitions[$lockedOrder->status] ?? null) !== $targetStatus) {
-                throw ValidationException::withMessages(['status' => 'Transisi status pemenuhan tidak valid.']);
+                throw ValidationException::withMessages([
+                    'status' => 'Transisi status tidak valid: urutan wajib Dibayar -> Diproduksi -> Dikirim -> Selesai tanpa lompat atau mundur (BR-05 / AC-16).',
+                ]);
             }
 
-            if ($targetStatus === Order::STATUS_IN_PRODUCTION) {
-                if ($lockedOrder->batch->status !== 'closed') {
-                    throw ValidationException::withMessages(['status' => 'Produksi hanya dapat dimulai setelah batch PO ditutup.']);
+            if ($targetStatus === Order::STATUS_SHIPPED) {
+                $cleanCourier = trim((string) $courier);
+                $cleanResi = trim((string) $trackingNumber);
+
+                if ($cleanCourier === '' || $cleanResi === '') {
+                    throw ValidationException::withMessages([
+                        'tracking_number' => 'Kurir dan nomor resi wajib diisi saat menandai pesanan Dikirim (BR-05 / AC-16).',
+                    ]);
                 }
 
-                $hasPendingInBatch = Order::query()
-                    ->where('po_batch_id', $lockedOrder->po_batch_id)
-                    ->whereIn('status', [Order::STATUS_WAITING_PAYMENT, Order::STATUS_WAITING_VERIFICATION, Order::STATUS_NEEDS_REVISION])
-                    ->exists();
+                $lockedOrder->update([
+                    'status' => Order::STATUS_SHIPPED,
+                    'courier' => $cleanCourier,
+                    'tracking_number' => $cleanResi,
+                    'shipped_at' => now(),
+                ]);
 
-                if ($hasPendingInBatch) {
-                    throw ValidationException::withMessages(['status' => 'Masih ada pesanan dengan pembayaran tertunda pada batch ini (AC-16).']);
-                }
+                OrderStatusHistory::create([
+                    'order_id' => $lockedOrder->id,
+                    'from_status' => Order::STATUS_IN_PRODUCTION,
+                    'to_status' => Order::STATUS_SHIPPED,
+                    'changed_by' => $admin->id,
+                    'note' => "Dikirim via {$cleanCourier} (Resi: {$cleanResi}).",
+                ]);
+
+                return;
             }
 
-            if ($targetStatus === Order::STATUS_SHIPPED && (blank($courier) || blank($trackingNumber))) {
-                throw ValidationException::withMessages(['tracking_number' => 'Kurir dan nomor resi wajib diisi saat menandai Dikirim (AC-16).']);
+            // Target: STATUS_COMPLETED (Cadangan Admin >= 7 hari + wajib catatan — BR-05 poin 4, AC-25, AC-26)
+            if (!$lockedOrder->canAdminCompleteFallback()) {
+                throw ValidationException::withMessages([
+                    'status' => 'Admin hanya dapat menandai Selesai sebagai cadangan apabila pesanan sudah Dikirim minimal 7 hari dan belum dikonfirmasi pelanggan (BR-05 / AC-26).',
+                ]);
             }
 
-            $prev = $lockedOrder->status;
-            $lockedOrder->update(array_filter([
-                'status' => $targetStatus,
-                'courier' => $courier ?: $lockedOrder->courier,
-                'tracking_number' => $trackingNumber ?: $lockedOrder->tracking_number,
-            ], fn ($v) => $v !== null));
+            $cleanNote = trim((string) $note);
+            if ($cleanNote === '') {
+                throw ValidationException::withMessages([
+                    'note' => 'Catatan konfirmasi wajib diisi saat Admin menandai pesanan Selesai (BR-05 / AC-26).',
+                ]);
+            }
+
+            $lockedOrder->update(['status' => Order::STATUS_COMPLETED]);
 
             OrderStatusHistory::create([
                 'order_id' => $lockedOrder->id,
-                'from_status' => $prev,
-                'to_status' => $targetStatus,
+                'from_status' => Order::STATUS_SHIPPED,
+                'to_status' => Order::STATUS_COMPLETED,
                 'changed_by' => $admin->id,
-                'note' => $targetStatus === Order::STATUS_SHIPPED
-                    ? "Dikirim via {$courier} (Resi: {$trackingNumber})."
-                    : 'Status diperbarui menjadi ' . (Order::STATUS_LABELS[$targetStatus] ?? $targetStatus) . '.',
+                'note' => $cleanNote,
             ]);
         });
     }

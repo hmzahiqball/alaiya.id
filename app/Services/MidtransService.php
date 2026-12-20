@@ -276,7 +276,7 @@ class MidtransService
 
         $endpoint = rtrim((string) config('midtrans.core_api_url'), '/') . '/' . urlencode((string) $latestPayment->midtrans_order_id) . '/cancel';
 
-        $response = $this->httpClient($serverKey)->post($endpoint);
+        $response = $this->httpClient($serverKey)->send('POST', $endpoint);
         $body = $response->json();
         $statusCode = is_array($body) ? (string) ($body['status_code'] ?? $response->status()) : (string) $response->status();
 
