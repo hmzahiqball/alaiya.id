@@ -18,9 +18,9 @@
                     },
                     colors: {
                         brand: {
-                            DEFAULT: '#2D5A4C',
-                            dark: '#214439',
-                            soft: '#E8F2EE',
+                            DEFAULT: '#0F213D',
+                            dark: '#091528',
+                            soft: '#E8EEF7',
                         }
                     }
                 }

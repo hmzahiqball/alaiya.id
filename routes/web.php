@@ -21,8 +21,8 @@ Route::get('/panduan', [CatalogController::class, 'guide'])->name('guide');
 Route::middleware('guest')->group(function () {
     Route::get('/masuk', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/masuk', [AuthController::class, 'login'])->name('login.post');
+    Route::get('/daftar', [AuthController::class, 'showRegister'])->name('register');
     Route::post('/daftar', [AuthController::class, 'register'])->name('register.post');
-    Route::post('/masuk-demo', [AuthController::class, 'demoLogin'])->name('login.demo');
 });
 Route::post('/keluar', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 

@@ -93,4 +93,53 @@ class AlaiyaPoWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('Apakah warna Navy masih tersedia?');
     }
+
+    public function test_ac03_and_ac04_auth_register_profile_logout_and_role_redirect(): void
+    {
+        // AC-04: Guest membuka checkout diarahkan ke halaman login (/masuk)
+        $this->get(route('checkout.index'))->assertRedirect(route('login'));
+        $this->get(route('login'))->assertOk()->assertSee('Masuk atau Daftar Akun');
+        $this->get(route('register'))->assertOk()->assertSee('Daftar Baru');
+
+        // AC-03 & BR-01: Daftar baru selalu menghasilkan role customer (meski mengirim role=admin)
+        $this->post(route('register.post'), [
+            'name' => 'Budi Santoso',
+            'email' => 'budi@mahasiswa.ac.id',
+            'phone' => '081299998888',
+            'password' => 'rahasia123',
+            'password_confirmation' => 'rahasia123',
+            'role' => 'admin',
+        ])->assertRedirect(route('catalog.index'));
+
+        $budi = User::where('email', 'budi@mahasiswa.ac.id')->firstOrFail();
+        $this->assertEquals('customer', $budi->role);
+        $this->assertAuthenticatedAs($budi);
+
+        // AC-03: Mengubah profil tersimpan di database
+        $this->put(route('profile.update'), [
+            'name' => 'Budi Santoso Update',
+            'phone' => '081277776666',
+            'address' => 'Jl. Ciwaruga No. 10, Bandung',
+            'postal_code' => '40559',
+        ])->assertRedirect();
+
+        $this->assertEquals('Budi Santoso Update', $budi->fresh()->name);
+        $this->assertEquals('40559', $budi->fresh()->postal_code);
+
+        // AC-03: Logout mengakhiri sesi
+        $this->post(route('logout'))->assertRedirect(route('home'));
+        $this->assertGuest();
+
+        // Login ulang sebagai Pelanggan & Login sebagai Admin otomatis ke Panel Admin
+        $this->post(route('login.post'), [
+            'email' => 'budi@mahasiswa.ac.id',
+            'password' => 'rahasia123',
+        ])->assertRedirect(route('orders.index'));
+        $this->post(route('logout'));
+
+        $this->post(route('login.post'), [
+            'email' => 'admin@alaiya.id',
+            'password' => 'password',
+        ])->assertRedirect(route('admin.products.index'));
+    }
 }

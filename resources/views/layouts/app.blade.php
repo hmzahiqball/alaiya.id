@@ -18,11 +18,11 @@
                     },
                     colors: {
                         brand: {
-                            DEFAULT: '#2D5A4C',
-                            dark: '#214439',
-                            soft: '#E8F2EE',
+                            DEFAULT: '#0F213D',
+                            dark: '#091528',
+                            soft: '#E8EEF7',
                         },
-                        sand: '#F4EFEA',
+                        sand: '#F4F6FA',
                     }
                 }
             }
@@ -32,22 +32,18 @@
 <body class="bg-zinc-50 text-zinc-900 font-sans antialiased min-h-screen flex flex-col">
 
     {{-- Consistent Single-Row Navbar --}}
-    <header class="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-zinc-200">
+    <header class="sticky top-0 z-40 bg-brand text-white shadow-sm">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-6">
             <div class="flex items-center gap-10">
-                <a href="{{ route('home') }}" class="font-display font-bold text-2xl tracking-tight text-brand">
+                <a href="{{ route('home') }}" class="font-display font-bold text-2xl tracking-tight text-white">
                     alaiya.id
                 </a>
                 <nav class="hidden md:flex items-center gap-7 text-sm font-medium">
-                    <a href="{{ route('catalog.index') }}" class="{{ request()->routeIs('catalog.*') ? 'text-brand font-semibold' : 'text-zinc-600 hover:text-zinc-900' }} transition">Katalog PO</a>
-                    <a href="{{ route('about') }}" class="{{ request()->routeIs('about') ? 'text-brand font-semibold' : 'text-zinc-600 hover:text-zinc-900' }} transition">Tentang & Cara PO</a>
-                    <a href="{{ route('guide') }}" class="{{ request()->routeIs('guide') ? 'text-brand font-semibold' : 'text-zinc-600 hover:text-zinc-900' }} transition">Panduan Bahan</a>
-                    @auth
-                        @if(!auth()->user()->isAdmin())
-                            <a href="{{ route('orders.index') }}" class="{{ request()->routeIs('orders.*') ? 'text-brand font-semibold' : 'text-zinc-600 hover:text-zinc-900' }} transition">Lacak PO</a>
-                            <a href="{{ route('chat.index') }}" class="{{ request()->routeIs('chat.*') ? 'text-brand font-semibold' : 'text-zinc-600 hover:text-zinc-900' }} transition">Live Chat</a>
-                        @endif
-                    @endauth
+                    <a href="{{ route('catalog.index') }}" class="{{ request()->routeIs('catalog.*') ? 'text-white font-semibold underline underline-offset-8' : 'text-slate-200 hover:text-white' }} transition">Katalog</a>
+                    <a href="{{ route('orders.index') }}" class="{{ request()->routeIs('orders.*') ? 'text-white font-semibold underline underline-offset-8' : 'text-slate-200 hover:text-white' }} transition">Lacak PO</a>
+                    <a href="{{ route('chat.index') }}" class="{{ request()->routeIs('chat.*') ? 'text-white font-semibold underline underline-offset-8' : 'text-slate-200 hover:text-white' }} transition">Live Chat</a>
+                    <a href="{{ route('guide') }}" class="{{ request()->routeIs('guide') ? 'text-white font-semibold underline underline-offset-8' : 'text-slate-200 hover:text-white' }} transition">Panduan</a>
+                    <a href="{{ route('about') }}" class="{{ request()->routeIs('about') ? 'text-white font-semibold underline underline-offset-8' : 'text-slate-200 hover:text-white' }} transition">Tentang</a>
                 </nav>
             </div>
 
@@ -55,33 +51,33 @@
                 @php
                     $cartCount = collect(session('cart.items', []))->sum('quantity');
                 @endphp
-                <a href="{{ route('checkout.index') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-sm font-medium text-zinc-800 transition">
-                    <svg class="w-4 h-4 text-zinc-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
-                    <span>Keranjang</span>
+                <a href="{{ route('checkout.index') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 text-sm font-medium text-white transition">
+                    <svg class="w-4 h-4 text-slate-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"/></svg>
+                    <span class="hidden sm:inline">Keranjang</span>
                     @if($cartCount > 0)
-                        <span class="px-1.5 py-0.5 text-xs font-semibold rounded-full bg-brand text-white">{{ $cartCount }}</span>
+                        <span class="px-1.5 py-0.5 text-xs font-bold rounded-full bg-white text-brand">{{ $cartCount }}</span>
                     @endif
                 </a>
 
                 @auth
                     @if(auth()->user()->isAdmin())
-                        <a href="{{ route('admin.products.index') }}" class="inline-flex items-center px-4 py-2 rounded-lg bg-brand hover:bg-brand-dark text-white text-sm font-semibold transition">
+                        <a href="{{ route('admin.products.index') }}" class="inline-flex items-center px-4 py-2 rounded-lg bg-white hover:bg-slate-100 text-brand text-sm font-semibold transition">
                             Panel Admin
                         </a>
                     @else
-                        <a href="{{ route('profile.edit') }}" class="hidden sm:inline-flex items-center px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-sm font-medium text-zinc-800 transition">
+                        <a href="{{ route('profile.edit') }}" class="inline-flex items-center px-3.5 py-2 rounded-lg bg-white hover:bg-slate-100 text-sm font-semibold text-brand transition">
                             {{ auth()->user()->name }}
                         </a>
                     @endif
                     <form method="POST" action="{{ route('logout') }}" class="inline">
                         @csrf
-                        <button type="submit" class="px-3.5 py-2 rounded-lg text-sm font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 transition">
+                        <button type="submit" class="px-3 py-2 rounded-lg text-sm font-medium text-slate-200 hover:text-white hover:bg-white/10 transition">
                             Keluar
                         </button>
                     </form>
                 @else
-                    <a href="{{ route('login') }}" class="inline-flex items-center px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-semibold transition">
-                        Masuk / Daftar
+                    <a href="{{ route('login') }}" class="inline-flex items-center px-4 py-2 rounded-lg bg-white hover:bg-slate-100 text-brand text-sm font-semibold transition">
+                        Masuk / Admin
                     </a>
                 @endauth
             </div>
@@ -126,40 +122,40 @@
     </a>
 
     {{-- Consistent Footer --}}
-    <footer class="bg-white border-t border-zinc-200 mt-16">
+    <footer class="bg-brand text-white mt-16">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid grid-cols-1 md:grid-cols-4 gap-8">
             <div class="md:col-span-1 space-y-3">
-                <div class="font-display font-bold text-xl text-brand">alaiya.id</div>
-                <p class="text-sm text-zinc-600 leading-relaxed">
+                <div class="font-display font-bold text-xl text-white">alaiya.id</div>
+                <p class="text-sm text-slate-300 leading-relaxed">
                     Fashion harian terjangkau untuk mahasiswa dan pegawai. Sistem Pre-Order terpusat tanpa dead stock dan tanpa unsur batik.
                 </p>
             </div>
             <div class="space-y-3">
-                <h4 class="text-sm font-semibold text-zinc-900">Produk PO</h4>
-                <ul class="space-y-2 text-sm text-zinc-600">
-                    <li><a href="{{ route('catalog.index', ['category' => 'Scarf Harian']) }}" class="hover:text-zinc-900">Scarf Harian</a></li>
-                    <li><a href="{{ route('catalog.index', ['category' => 'Daily Wear']) }}" class="hover:text-zinc-900">Daily Wear</a></li>
-                    <li><a href="{{ route('catalog.index', ['category' => 'Aksesoris Hijab']) }}" class="hover:text-zinc-900">Aksesoris Hijab</a></li>
+                <h4 class="text-sm font-semibold text-white">Produk PO</h4>
+                <ul class="space-y-2 text-sm text-slate-300">
+                    <li><a href="{{ route('catalog.index', ['category' => 'Scarf Harian']) }}" class="hover:text-white transition">Scarf Harian</a></li>
+                    <li><a href="{{ route('catalog.index', ['category' => 'Daily Wear']) }}" class="hover:text-white transition">Daily Wear</a></li>
+                    <li><a href="{{ route('catalog.index', ['category' => 'Aksesoris Hijab']) }}" class="hover:text-white transition">Aksesoris Hijab</a></li>
                 </ul>
             </div>
             <div class="space-y-3">
-                <h4 class="text-sm font-semibold text-zinc-900">Informasi</h4>
-                <ul class="space-y-2 text-sm text-zinc-600">
-                    <li><a href="{{ route('about') }}" class="hover:text-zinc-900">Tentang & Cara PO</a></li>
-                    <li><a href="{{ route('guide') }}" class="hover:text-zinc-900">Panduan Bahan & Ukuran</a></li>
-                    <li><a href="{{ route('orders.index') }}" class="hover:text-zinc-900">Lacak Status PO</a></li>
+                <h4 class="text-sm font-semibold text-white">Informasi</h4>
+                <ul class="space-y-2 text-sm text-slate-300">
+                    <li><a href="{{ route('about') }}" class="hover:text-white transition">Tentang & Cara PO</a></li>
+                    <li><a href="{{ route('guide') }}" class="hover:text-white transition">Panduan Bahan & Ukuran</a></li>
+                    <li><a href="{{ route('orders.index') }}" class="hover:text-white transition">Lacak Status PO</a></li>
                 </ul>
             </div>
             <div class="space-y-3">
-                <h4 class="text-sm font-semibold text-zinc-900">Bantuan & Operasional</h4>
-                <ul class="space-y-2 text-sm text-zinc-600">
-                    <li><a href="{{ route('chat.index') }}" class="hover:text-zinc-900">Live Chat Website</a></li>
-                    <li><a href="{{ route('login') }}" class="hover:text-zinc-900">Masuk / Daftar Pelanggan</a></li>
-                    <li><a href="{{ route('admin.products.index') }}" class="hover:text-zinc-900">Panel Admin</a></li>
+                <h4 class="text-sm font-semibold text-white">Bantuan</h4>
+                <ul class="space-y-2 text-sm text-slate-300">
+                    <li><a href="{{ route('chat.index') }}" class="hover:text-white transition">Live Chat Admin</a></li>
+                    <li><a href="{{ route('login') }}" class="hover:text-white transition">Masuk / Daftar Akun</a></li>
+                    <li><a href="{{ route('admin.products.index') }}" class="hover:text-white transition">Panel Admin</a></li>
                 </ul>
             </div>
         </div>
-        <div class="border-t border-zinc-100 py-5 text-center text-xs text-zinc-500">
+        <div class="border-t border-white/10 py-5 text-center text-xs text-slate-400">
             © {{ date('Y') }} alaiya.id — Sistem Penjualan Online Pre-Order (Kelompok 8 • 2B-D3).
         </div>
     </footer>
