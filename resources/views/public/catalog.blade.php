@@ -15,14 +15,23 @@
                 </p>
             </div>
 
+            <form method="GET" action="{{ route('catalog.index') }}" class="flex gap-2">
+                @if($category !== '' && $category !== 'Semua')
+                    <input type="hidden" name="category" value="{{ $category }}">
+                @endif
+                <input type="search" name="search" value="{{ $search }}" placeholder="Cari produk, bahan…"
+                       class="w-56 px-3.5 py-2 rounded-lg border border-zinc-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand">
+                <button type="submit" class="px-4 py-2 rounded-lg bg-brand hover:bg-brand-dark text-white text-sm font-semibold transition">Cari</button>
+            </form>
+
             {{-- Category Filter --}}
             <div class="flex flex-wrap gap-2">
-                <a href="{{ route('catalog.index') }}"
+                <a href="{{ route('catalog.index', array_filter(['search' => $search])) }}"
                    class="px-3.5 py-2 rounded-lg text-xs font-semibold transition {{ $category === '' || $category === 'Semua' ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50' }}">
                     Semua
                 </a>
                 @foreach($categories as $cat)
-                    <a href="{{ route('catalog.index', ['category' => $cat]) }}"
+                    <a href="{{ route('catalog.index', array_filter(['category' => $cat, 'search' => $search])) }}"
                        class="px-3.5 py-2 rounded-lg text-xs font-semibold transition {{ $category === $cat ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50' }}">
                         {{ $cat }}
                     </a>
@@ -33,8 +42,9 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-7">
             @forelse($products as $product)
                 @php
-                    $batch = $product->latestBatch;
+                    $batch = $product->displayBatch();
                     $isOpen = $batch && $batch->isAcceptingOrders();
+                    $statusLabel = $batch ? $batch->publicStatusLabel() : 'Belum Ada Batch';
                     $pct = $batch && $batch->quota_total > 0 ? min(100, round(($batch->allocated_units / $batch->quota_total) * 100)) : 100;
                 @endphp
                 <div class="bg-white rounded-2xl border border-zinc-200 overflow-hidden flex flex-col justify-between hover:shadow-md transition">
@@ -42,7 +52,7 @@
                         <div class="aspect-[4/3] bg-zinc-100 relative overflow-hidden">
                             <img src="{{ $product->image_url }}" alt="{{ $product->name }}" class="w-full h-full object-cover">
                             <span class="absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-semibold {{ $isOpen ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-200 text-zinc-700' }}">
-                                {{ $isOpen ? 'PO Dibuka' : 'Batch Tutup' }}
+                                {{ $statusLabel }}
                             </span>
                         </div>
                         <div class="p-5 space-y-3">
@@ -87,7 +97,7 @@
                 </div>
             @empty
                 <div class="col-span-full text-center py-12 text-zinc-500 text-sm">
-                    Belum ada produk aktif pada kategori ini.
+                    {{ $search !== '' ? 'Produk tidak ditemukan.' : 'Belum ada produk aktif pada kategori ini.' }}
                 </div>
             @endforelse
         </div>

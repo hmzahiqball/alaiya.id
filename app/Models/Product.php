@@ -45,4 +45,13 @@ class Product extends Model
     {
         return $this->hasOne(PoBatch::class)->latestOfMany();
     }
+
+    public function displayBatch(): ?PoBatch
+    {
+        if ($this->openBatch?->isAcceptingOrders()) {
+            return $this->openBatch;
+        }
+
+        return $this->latestBatch;
+    }
 }

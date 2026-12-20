@@ -4,7 +4,7 @@
 
 @section('content')
     @php
-        $batch = $product->latestBatch;
+        $batch = $product->displayBatch();
         $isOpen = $batch && $batch->isAcceptingOrders();
         $remaining = $batch ? $batch->remainingQuota() : 0;
     @endphp
@@ -31,7 +31,7 @@
                 <div class="flex flex-wrap items-center gap-2">
                     @if($batch)
                         <span class="px-3 py-1 rounded-full text-xs font-semibold {{ $isOpen ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-200 text-zinc-700' }}">
-                            {{ $batch->title }} ({{ $isOpen ? 'Dibuka' : 'Ditutup' }})
+                            {{ $batch->title }} — {{ $batch->publicStatusLabel() }}
                         </span>
                         <span class="px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-900">
                             Sisa Kuota: {{ $remaining }} / {{ $batch->quota_total }} pcs
@@ -63,7 +63,7 @@
                     </div>
                 </div>
 
-                @if($isOpen)
+                @if($isOpen && auth()->check())
                     <form method="POST" action="{{ route('checkout.add') }}" class="space-y-5">
                         @csrf
                         <input type="hidden" name="product_id" value="{{ $product->id }}">
@@ -103,9 +103,50 @@
                             </a>
                         </div>
                     </form>
+                @elseif($isOpen)
+                    {{-- Preview Varian Warna Aktif untuk Guest (AC-01) --}}
+                    <div class="space-y-2.5">
+                        <div class="text-sm font-semibold text-zinc-900">Varian Warna Tersedia</div>
+                        <div class="flex flex-wrap gap-2.5">
+                            @foreach($product->activeVariants as $variant)
+                                <span class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-zinc-200 bg-white text-sm font-medium text-zinc-800">
+                                    <span class="w-3.5 h-3.5 rounded-full border border-zinc-300" style="background-color: {{ $variant->color_hex }}"></span>
+                                    {{ $variant->color_name }}
+                                </span>
+                            @endforeach
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col sm:flex-row gap-3 pt-2">
+                        <a href="{{ route('login') }}" class="flex-1 text-center px-6 py-3.5 rounded-lg bg-brand hover:bg-brand-dark text-white font-semibold text-sm transition">
+                            Masuk untuk Pesan PO
+                        </a>
+                        <a href="{{ route('chat.index') }}" class="px-5 py-3.5 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-900 font-semibold text-sm text-center transition">
+                            Tanya Admin (Live Chat)
+                        </a>
+                    </div>
                 @else
+                    {{-- Preview Varian Warna Aktif saat Batch Tutup / Terjadwal --}}
+                    @if($product->activeVariants->isNotEmpty())
+                        <div class="space-y-2.5">
+                            <div class="text-sm font-semibold text-zinc-900">Varian Warna</div>
+                            <div class="flex flex-wrap gap-2.5">
+                                @foreach($product->activeVariants as $variant)
+                                    <span class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-zinc-200 bg-zinc-50 text-sm font-medium text-zinc-600">
+                                        <span class="w-3.5 h-3.5 rounded-full border border-zinc-300" style="background-color: {{ $variant->color_hex }}"></span>
+                                        {{ $variant->color_name }}
+                                    </span>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endif
+
                     <div class="rounded-xl border border-zinc-200 bg-zinc-100 p-4 text-sm text-zinc-700">
-                        Batch Pre-Order untuk produk ini sedang ditutup atau kuota sudah terpenuhi (AC-02). Silakan pilih produk lain atau hubungi admin melalui Live Chat.
+                        @if($batch && $batch->isScheduled())
+                            Segera Dibuka — PO mulai {{ $batch->start_at->format('d M Y') }}. Tombol pemesanan aktif saat periode dimulai.
+                        @else
+                            Batch Ditutup — periode PO telah berakhir atau kuota sudah terpenuhi. Silakan pilih produk lain atau hubungi admin melalui Live Chat.
+                        @endif
                     </div>
                 @endif
             </div>

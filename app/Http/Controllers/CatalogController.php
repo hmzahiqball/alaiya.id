@@ -22,21 +22,32 @@ class CatalogController extends Controller
 
     public function index(Request $request): View
     {
-        $category = $request->string('category')->toString();
+        $category = trim($request->string('category')->toString());
+        $search = trim($request->string('search')->toString());
 
         $products = Product::query()
             ->where('is_active', true)
-            ->when($category !== '' && $category !== 'Semua', fn ($q) => $q->where('category', $category))
-            ->with(['activeVariants', 'latestBatch'])
+            ->when($category !== '' && $category !== 'Semua', function ($query) use ($category): void {
+                $query->where('category', $category);
+            })
+            ->when($search !== '', function ($query) use ($search): void {
+                $query->where(function ($sub) use ($search): void {
+                    $sub->where('name', 'like', "%{$search}%")
+                        ->orWhere('material', 'like', "%{$search}%")
+                        ->orWhere('description', 'like', "%{$search}%");
+                });
+            })
+            ->with(['activeVariants', 'openBatch', 'latestBatch'])
             ->orderBy('id')
             ->get();
 
         $categories = Product::query()
             ->where('is_active', true)
             ->distinct()
+            ->orderBy('category')
             ->pluck('category');
 
-        return view('public.catalog', compact('products', 'categories', 'category'));
+        return view('public.catalog', compact('products', 'categories', 'category', 'search'));
     }
 
     public function show(Product $product): View

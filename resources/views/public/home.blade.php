@@ -70,7 +70,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             @foreach($featuredProducts as $product)
                 @php
-                    $batch = $product->latestBatch;
+                    $batch = $product->displayBatch();
                     $isOpen = $batch && $batch->isAcceptingOrders();
                 @endphp
                 <div class="bg-white rounded-2xl border border-zinc-200 overflow-hidden flex flex-col justify-between hover:shadow-md transition">
@@ -78,7 +78,7 @@
                         <div class="aspect-[4/3] bg-zinc-100 relative overflow-hidden">
                             <img src="{{ $product->image_url }}" alt="{{ $product->name }}" class="w-full h-full object-cover">
                             <span class="absolute top-3 left-3 px-2.5 py-1 rounded-full text-xs font-semibold {{ $isOpen ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-200 text-zinc-700' }}">
-                                {{ $isOpen ? 'PO Dibuka' : 'Batch Tutup' }}
+                                {{ $batch ? $batch->publicStatusLabel() : 'Belum Ada Batch' }}
                             </span>
                         </div>
                         <div class="p-4 space-y-2">

@@ -45,4 +45,22 @@ class PoBatch extends Model
             && now()->between($this->start_at, $this->end_at)
             && $this->remainingQuota() > 0;
     }
+
+    public function isScheduled(): bool
+    {
+        if ($this->status === 'closed' || now()->gt($this->end_at)) {
+            return false;
+        }
+
+        return $this->status === 'scheduled' || now()->lt($this->start_at);
+    }
+
+    public function publicStatusLabel(): string
+    {
+        if ($this->isAcceptingOrders()) {
+            return 'PO Dibuka';
+        }
+
+        return $this->isScheduled() ? 'Segera Dibuka' : 'Batch Ditutup';
+    }
 }
