@@ -89,21 +89,23 @@ class MidtransSnapFr05aTest extends TestCase
             ->assertOk()
             ->assertJson([
                 'snap_token' => 'snap-token-ac10-xyz',
-                'midtrans_order_id' => "{$order->order_number}-1",
                 'gross_amount' => $order->total_amount,
                 'reused' => false,
             ]);
 
+        $generatedMidtransId = (string) $response->json('midtrans_order_id');
+        $this->assertMatchesRegularExpression('/^' . preg_quote($order->order_number, '/') . '-1-[A-Z0-9]{6,14}$/', $generatedMidtransId);
+        $this->assertLessThanOrEqual(50, strlen($generatedMidtransId));
         $this->assertNotEmpty($response->json('redirect_url'));
 
         // Pastikan payload yang dikirim ke Midtrans memakai gross_amount snapshot persis (BR-04 & BR-06)
-        Http::assertSent(function (HttpClientRequest $req) use ($order): bool {
+        Http::assertSent(function (HttpClientRequest $req) use ($order, $generatedMidtransId): bool {
             $data = $req->data();
             $itemSum = collect($data['item_details'] ?? [])
                 ->sum(fn ($item) => ((int) $item['price']) * ((int) $item['quantity']));
 
             return $req->url() === 'https://app.sandbox.midtrans.com/snap/v1/transactions'
-                && ($data['transaction_details']['order_id'] ?? null) === "{$order->order_number}-1"
+                && ($data['transaction_details']['order_id'] ?? null) === $generatedMidtransId
                 && (int) ($data['transaction_details']['gross_amount'] ?? 0) === (int) $order->total_amount
                 && $itemSum === (int) $order->total_amount
                 && isset($data['expiry']['duration']) && $data['expiry']['duration'] >= 1;
@@ -111,7 +113,7 @@ class MidtransSnapFr05aTest extends TestCase
 
         $this->assertDatabaseHas('payments', [
             'order_id' => $order->id,
-            'midtrans_order_id' => "{$order->order_number}-1",
+            'midtrans_order_id' => $generatedMidtransId,
             'snap_token' => 'snap-token-ac10-xyz',
             'amount' => $order->total_amount,
             'status' => 'pending',
@@ -131,22 +133,24 @@ class MidtransSnapFr05aTest extends TestCase
         ]);
 
         // Klik pertama membuat transaksi & menyimpan token
-        $this->actingAs($this->siti)
+        $first = $this->actingAs($this->siti)
             ->postJson(route('orders.pay', $order))
             ->assertOk()
             ->assertJson([
                 'snap_token' => 'snap-token-reusable-001',
-                'midtrans_order_id' => "{$order->order_number}-1",
                 'reused' => false,
             ]);
 
-        // Klik kedua saat masih pending wajib reuse token tanpa memanggil API Midtrans lagi
+        $firstMidtransId = (string) $first->json('midtrans_order_id');
+        $this->assertStringStartsWith("{$order->order_number}-1-", $firstMidtransId);
+
+        // Klik kedua saat masih pending wajib reuse token & midtrans_order_id yang sama tanpa memanggil API Midtrans lagi
         $this->actingAs($this->siti)
             ->postJson(route('orders.pay', $order))
             ->assertOk()
             ->assertJson([
                 'snap_token' => 'snap-token-reusable-001',
-                'midtrans_order_id' => "{$order->order_number}-1",
+                'midtrans_order_id' => $firstMidtransId,
                 'reused' => true,
             ]);
 
@@ -159,39 +163,50 @@ class MidtransSnapFr05aTest extends TestCase
         $order = $this->createWaitingPaymentOrder($this->siti, 2);
         $allocatedAfterCheckout = $order->batch->fresh()->allocated_units;
 
-        $midtransId1 = "{$order->order_number}-1";
-        $midtransId2 = "{$order->order_number}-2";
+        $attemptCounter = 0;
 
         Http::fake([
             'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::sequence()
                 ->push(['token' => 'snap-attempt-1', 'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v4/redirection/1'], 201)
                 ->push(['token' => 'snap-attempt-2', 'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v4/redirection/2'], 201),
-            "https://api.sandbox.midtrans.com/v2/{$midtransId1}/status" => Http::response([
-                'status_code' => '202',
-                'order_id' => $midtransId1,
-                'gross_amount' => number_format($order->total_amount, 2, '.', ''),
-                'payment_type' => 'credit_card',
-                'transaction_status' => 'deny',
-                'fraud_status' => 'deny',
-                'status_message' => 'Transaksi ditolak oleh bank penerbit.',
-            ], 200),
-            "https://api.sandbox.midtrans.com/v2/{$midtransId2}/status" => Http::response([
-                'status_code' => '200',
-                'order_id' => $midtransId2,
-                'gross_amount' => number_format($order->total_amount, 2, '.', ''),
-                'payment_type' => 'bank_transfer',
-                'transaction_id' => 'tx-midtrans-retry-2',
-                'transaction_status' => 'settlement',
-                'fraud_status' => 'accept',
-                'settlement_time' => '2026-12-20 15:20:00',
-            ], 200),
+            'https://api.sandbox.midtrans.com/v2/*/status' => function (HttpClientRequest $req) use ($order, &$attemptCounter) {
+                $attemptCounter++;
+                preg_match('#/v2/([^/]+)/status$#', $req->url(), $m);
+                $txOrderId = urldecode($m[1] ?? '');
+
+                if ($attemptCounter === 1) {
+                    return Http::response([
+                        'status_code' => '202',
+                        'order_id' => $txOrderId,
+                        'gross_amount' => number_format($order->total_amount, 2, '.', ''),
+                        'payment_type' => 'credit_card',
+                        'transaction_status' => 'deny',
+                        'fraud_status' => 'deny',
+                        'status_message' => 'Transaksi ditolak oleh bank penerbit.',
+                    ], 200);
+                }
+
+                return Http::response([
+                    'status_code' => '200',
+                    'order_id' => $txOrderId,
+                    'gross_amount' => number_format($order->total_amount, 2, '.', ''),
+                    'payment_type' => 'bank_transfer',
+                    'transaction_id' => 'tx-midtrans-retry-2',
+                    'transaction_status' => 'settlement',
+                    'fraud_status' => 'accept',
+                    'settlement_time' => '2026-12-20 15:20:00',
+                ], 200);
+            },
         ]);
 
         // 1. Percobaan pertama dibuat lalu gagal (deny)
-        $this->actingAs($this->siti)
+        $pay1Res = $this->actingAs($this->siti)
             ->postJson(route('orders.pay', $order))
             ->assertOk()
-            ->assertJson(['midtrans_order_id' => $midtransId1, 'snap_token' => 'snap-attempt-1']);
+            ->assertJson(['snap_token' => 'snap-attempt-1']);
+
+        $midtransId1 = (string) $pay1Res->json('midtrans_order_id');
+        $this->assertStringStartsWith("{$order->order_number}-1-", $midtransId1);
 
         $this->actingAs($this->siti)
             ->postJson(route('orders.sync-payment', $order))
@@ -209,11 +224,15 @@ class MidtransSnapFr05aTest extends TestCase
             ->assertSee('Bayar Ulang via Midtrans Demo')
             ->assertSee('Transaksi ditolak oleh bank penerbit.');
 
-        // 2. Percobaan kedua memakai ID unik {order_number}-2 dan berhasil settlement
-        $this->actingAs($this->siti)
+        // 2. Percobaan kedua memakai ID unik {order_number}-2-{suffix} dan berhasil settlement
+        $pay2Res = $this->actingAs($this->siti)
             ->postJson(route('orders.pay', $order))
             ->assertOk()
-            ->assertJson(['midtrans_order_id' => $midtransId2, 'snap_token' => 'snap-attempt-2', 'reused' => false]);
+            ->assertJson(['snap_token' => 'snap-attempt-2', 'reused' => false]);
+
+        $midtransId2 = (string) $pay2Res->json('midtrans_order_id');
+        $this->assertStringStartsWith("{$order->order_number}-2-", $midtransId2);
+        $this->assertNotEquals($midtransId1, $midtransId2);
 
         $this->actingAs($this->siti)
             ->postJson(route('orders.sync-payment', $order))
@@ -225,6 +244,46 @@ class MidtransSnapFr05aTest extends TestCase
         $this->assertNotNull($order->paid_at);
         $this->assertEquals($allocatedAfterCheckout, $order->batch->fresh()->allocated_units);
         $this->assertEquals(2, Payment::where('order_id', $order->id)->count());
+    }
+
+    public function test_create_snap_token_auto_retries_with_new_unique_order_id_when_midtrans_returns_order_id_already_taken(): void
+    {
+        $order = $this->createWaitingPaymentOrder($this->siti, 1);
+        $sentOrderIds = [];
+
+        Http::fake([
+            'https://app.sandbox.midtrans.com/snap/v1/transactions' => function (HttpClientRequest $req) use (&$sentOrderIds) {
+                $sentOrderIds[] = (string) ($req->data()['transaction_details']['order_id'] ?? '');
+
+                if (count($sentOrderIds) === 1) {
+                    return Http::response([
+                        'error_messages' => ['transaction_details.order_id has already been taken'],
+                    ], 400);
+                }
+
+                return Http::response([
+                    'token' => 'snap-token-after-collision-retry',
+                    'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v4/redirection/retry-ok',
+                ], 201);
+            },
+        ]);
+
+        $res = $this->actingAs($this->siti)
+            ->postJson(route('orders.pay', $order))
+            ->assertOk()
+            ->assertJson([
+                'snap_token' => 'snap-token-after-collision-retry',
+                'reused' => false,
+            ]);
+
+        $this->assertCount(2, $sentOrderIds);
+        $this->assertNotEquals($sentOrderIds[0], $sentOrderIds[1]);
+        $this->assertEquals($sentOrderIds[1], $res->json('midtrans_order_id'));
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id,
+            'midtrans_order_id' => $sentOrderIds[1],
+            'snap_token' => 'snap-token-after-collision-retry',
+        ]);
     }
 
     public function test_ac36_cross_account_returns_403_and_invalid_status_or_expired_returns_422_without_api_call(): void

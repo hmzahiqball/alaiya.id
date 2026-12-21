@@ -8,10 +8,12 @@ use App\Models\Payment;
 use App\Models\PoBatch;
 use App\Models\User;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class MidtransService
@@ -59,25 +61,43 @@ class MidtransService
                 throw new HttpException(503, 'Konfigurasi Midtrans Sandbox (MIDTRANS_SERVER_KEY) belum diatur pada file .env.');
             }
 
-            // BR-04 poin 2 & AC-11: ID percobaan unik {order_number}-{attempt} agar retry tidak bentrok di Midtrans
+            // BR-04 poin 2 & AC-11: ID percobaan unik global {order_number}-{attempt}-{suffix}
+            // agar tidak pernah bentrok ("Order ID Already Taken") walau DB lokal di-reset atau dipakai lintas laptop tim.
             $attempt = $lockedOrder->payments()->whereNotNull('midtrans_order_id')->count() + 1;
-            do {
-                $midtransOrderId = "{$lockedOrder->order_number}-{$attempt}";
-                $attempt++;
-            } while (Payment::where('midtrans_order_id', $midtransOrderId)->exists());
+            $maxCollisionRetries = 3;
+            $response = null;
+            $midtransOrderId = '';
 
-            $payload = $this->buildSnapPayload($lockedOrder, $midtransOrderId);
+            for ($try = 1; $try <= $maxCollisionRetries; $try++) {
+                $midtransOrderId = $this->generateUniqueMidtransOrderId($lockedOrder, $attempt);
+                $payload = $this->buildSnapPayload($lockedOrder, $midtransOrderId);
 
-            $response = $this->httpClient($serverKey)
-                ->asJson()
-                ->post((string) config('midtrans.snap_url'), $payload);
+                $response = $this->httpClient($serverKey)
+                    ->asJson()
+                    ->post((string) config('midtrans.snap_url'), $payload);
 
-            if (!$response->successful()) {
+                if ($response->successful()) {
+                    break;
+                }
+
+                if ($try < $maxCollisionRetries && $this->isOrderIdAlreadyTakenResponse($response)) {
+                    Log::warning('Midtrans Snap order_id collision detected; retrying with fresh unique ID', [
+                        'order_id' => $lockedOrder->id,
+                        'collided_midtrans_order_id' => $midtransOrderId,
+                        'retry' => $try,
+                    ]);
+                    continue;
+                }
+
+                break;
+            }
+
+            if (!$response || !$response->successful()) {
                 Log::error('Midtrans Snap token request failed', [
                     'order_id' => $lockedOrder->id,
                     'midtrans_order_id' => $midtransOrderId,
-                    'http_status' => $response->status(),
-                    'body' => $response->json() ?? $response->body(),
+                    'http_status' => $response?->status(),
+                    'body' => $response?->json() ?? $response?->body(),
                 ]);
 
                 throw new HttpException(502, 'Gagal membuat sesi pembayaran Midtrans Sandbox. Silakan coba lagi.');
@@ -645,6 +665,35 @@ class MidtransService
 
             return true;
         });
+    }
+
+    private function generateUniqueMidtransOrderId(Order $order, int $attempt): string
+    {
+        $prefix = "{$order->order_number}-{$attempt}-";
+        $maxSuffixLen = max(6, 50 - strlen($prefix));
+
+        do {
+            $timeToken = Str::upper(base_convert((string) now()->getTimestamp(), 10, 36));
+            $randomToken = Str::upper(Str::random(4));
+            $suffix = substr($timeToken . $randomToken, -$maxSuffixLen);
+            $candidate = $prefix . $suffix;
+        } while (Payment::where('midtrans_order_id', $candidate)->exists());
+
+        return $candidate;
+    }
+
+    private function isOrderIdAlreadyTakenResponse(Response $response): bool
+    {
+        if ($response->status() !== 400) {
+            return false;
+        }
+
+        $body = $response->json();
+        $haystack = is_array($body)
+            ? strtolower(json_encode($body['error_messages'] ?? $body) ?: '')
+            : strtolower($response->body());
+
+        return str_contains($haystack, 'already been taken') || str_contains($haystack, 'already taken');
     }
 
     /**
