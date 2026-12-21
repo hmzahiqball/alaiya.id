@@ -52,6 +52,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/pembayaran/{payment}/bukti', [CustomerOrderController::class, 'proofFile'])->name('payments.proof');
 
     Route::get('/live-chat', [ChatController::class, 'index'])->name('chat.index');
+    Route::get('/live-chat/messages', [ChatController::class, 'pollMessages'])->name('chat.messages');
     Route::post('/live-chat', [ChatController::class, 'send'])->name('chat.send');
 
 });
@@ -72,6 +73,8 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     Route::post('/pesanan/{order}/batal', [AdminOrderController::class, 'cancel'])->name('orders.cancel');
 
     Route::get('/chat', [ChatController::class, 'adminIndex'])->name('chat.index');
+    Route::get('/chat/inbox', [ChatController::class, 'adminPollInbox'])->name('chat.inbox');
+    Route::get('/chat/{conversation}/messages', [ChatController::class, 'adminPollMessages'])->name('chat.messages');
     Route::post('/chat/{conversation}', [ChatController::class, 'adminSend'])->name('chat.send');
 
     Route::get('/laporan', [ReportController::class, 'index'])->name('reports.index');
