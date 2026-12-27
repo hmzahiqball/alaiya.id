@@ -61,7 +61,12 @@ Route::middleware('auth')->group(function () {
 Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/produk', [ProductBatchController::class, 'index'])->name('products.index');
     Route::post('/produk', [ProductBatchController::class, 'storeProduct'])->name('products.store');
+    Route::put('/produk/{product}', [ProductBatchController::class, 'updateProduct'])->name('products.update');
     Route::patch('/produk/{product}/toggle', [ProductBatchController::class, 'toggleProduct'])->name('products.toggle');
+    Route::post('/produk/{product}/varian', [ProductBatchController::class, 'storeVariant'])->name('variants.store');
+    Route::put('/varian/{variant}', [ProductBatchController::class, 'updateVariant'])->name('variants.update');
+    Route::patch('/varian/{variant}/toggle', [ProductBatchController::class, 'toggleVariant'])->name('variants.toggle');
+
     Route::post('/batch', [ProductBatchController::class, 'storeBatch'])->name('batches.store');
     Route::patch('/batch/{batch}', [ProductBatchController::class, 'updateBatch'])->name('batches.update');
 

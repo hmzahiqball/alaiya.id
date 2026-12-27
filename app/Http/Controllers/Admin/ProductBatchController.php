@@ -13,27 +13,54 @@ use Illuminate\View\View;
 
 class ProductBatchController extends Controller
 {
-    public function index(): View
+    private const DEFAULT_IMAGE = 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?auto=format&fit=crop&w=900&q=80';
+
+    public function index(Request $request): View
     {
         $products = Product::query()
             ->with(['variants', 'batches'])
             ->orderByDesc('id')
             ->get();
 
-        return view('admin.products', compact('products'));
+        $editingProduct = $request->filled('edit')
+            ? Product::with('variants')->find($request->integer('edit'))
+            : null;
+
+        return view('admin.products', compact('products', 'editingProduct'));
     }
 
     public function storeProduct(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:150'],
-            'category' => ['required', 'string', 'max:80'],
+            'name' => ['required', 'string', 'max:150', 'not_regex:/batik/i'],
+            'category' => ['required', 'string', 'max:80', 'not_regex:/batik/i'],
             'price' => ['required', 'integer', 'min:1000'],
             'material' => ['required', 'string', 'max:150'],
             'dimensions' => ['required', 'string', 'max:200'],
             'description' => ['nullable', 'string', 'max:1000'],
+            'image_url' => ['nullable', 'url', 'max:500'],
+            'image_file' => ['nullable', 'image', 'max:2048'],
             'colors' => ['required', 'string', 'max:300'],
+            'publish_action' => ['nullable', 'in:draft,publish'],
+        ], [
+            'name.not_regex' => 'Produk alaiya.id khusus fashion harian tanpa unsur batik.',
+            'category.not_regex' => 'Kategori produk alaiya.id wajib non-batik.',
         ]);
+
+        $colorNames = array_values(array_unique(array_filter(array_map('trim', explode(',', $data['colors'])))));
+        if (empty($colorNames)) {
+            return back()
+                ->withErrors(['colors' => 'Minimal satu varian warna wajib diisi.'])
+                ->withInput();
+        }
+
+        $imageUrl = $data['image_url'] ?? self::DEFAULT_IMAGE;
+        if ($request->hasFile('image_file')) {
+            $path = $request->file('image_file')->store('products', 'public');
+            $imageUrl = '/storage/' . $path;
+        }
+
+        $isActive = ($data['publish_action'] ?? 'publish') !== 'draft';
 
         $product = Product::create([
             'name' => $data['name'],
@@ -42,28 +69,134 @@ class ProductBatchController extends Controller
             'price' => $data['price'],
             'material' => $data['material'],
             'dimensions' => $data['dimensions'],
-            'description' => $data['description'],
-            'image_url' => 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?auto=format&fit=crop&w=900&q=80',
-            'is_active' => true,
+            'description' => $data['description'] ?? null,
+            'image_url' => $imageUrl,
+            'is_active' => $isActive,
         ]);
 
-        foreach (array_filter(array_map('trim', explode(',', $data['colors']))) as $color) {
+        foreach ($colorNames as $color) {
             ProductVariant::create([
                 'product_id' => $product->id,
                 'color_name' => $color,
-                'color_hex' => '#2D5A4C',
+                'color_hex' => $this->guessColorHex($color),
                 'is_active' => true,
             ]);
         }
 
-        return back()->with('success', "Master produk '{$product->name}' berhasil ditambahkan.");
+        $statusInfo = $isActive ? 'diterbitkan ke katalog' : 'disimpan sebagai draf';
+
+        return redirect()->route('admin.products.index')
+            ->with('success', "Master produk '{$product->name}' berhasil {$statusInfo}.");
+    }
+
+    public function updateProduct(Request $request, Product $product): RedirectResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:150', 'not_regex:/batik/i'],
+            'category' => ['required', 'string', 'max:80', 'not_regex:/batik/i'],
+            'price' => ['required', 'integer', 'min:1000'],
+            'material' => ['required', 'string', 'max:150'],
+            'dimensions' => ['required', 'string', 'max:200'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'image_url' => ['nullable', 'string', 'max:500', 'regex:/^(https?:\/\/|\/storage\/)/i'],
+            'image_file' => ['nullable', 'image', 'max:2048'],
+            'publish_action' => ['nullable', 'in:draft,publish'],
+        ], [
+            'name.not_regex' => 'Produk alaiya.id khusus fashion harian tanpa unsur batik.',
+            'category.not_regex' => 'Kategori produk alaiya.id wajib non-batik.',
+            'image_url.regex' => 'URL gambar harus diawali http://, https://, atau path /storage/.',
+        ]);
+
+        $imageUrl = !empty($data['image_url']) ? $data['image_url'] : $product->image_url;
+        if ($request->hasFile('image_file')) {
+            $path = $request->file('image_file')->store('products', 'public');
+            $imageUrl = '/storage/' . $path;
+        }
+
+        $isActive = isset($data['publish_action'])
+            ? $data['publish_action'] !== 'draft'
+            : $product->is_active;
+
+        $product->update([
+            'name' => $data['name'],
+            'category' => $data['category'],
+            'price' => $data['price'],
+            'material' => $data['material'],
+            'dimensions' => $data['dimensions'],
+            'description' => $data['description'] ?? null,
+            'image_url' => $imageUrl,
+            'is_active' => $isActive,
+        ]);
+
+        return redirect()->route('admin.products.index')
+            ->with('success', "Master produk '{$product->name}' berhasil diperbarui.");
     }
 
     public function toggleProduct(Product $product): RedirectResponse
     {
         $product->update(['is_active' => !$product->is_active]);
+        $statusText = $product->is_active ? 'diterbitkan ke katalog publik' : 'dinonaktifkan (disembunyikan dari katalog)';
 
-        return back()->with('success', 'Status publikasi produk diperbarui.');
+        return back()->with('success', "Produk '{$product->name}' {$statusText}.");
+    }
+
+    public function storeVariant(Request $request, Product $product): RedirectResponse
+    {
+        $data = $request->validate([
+            'color_name' => ['required', 'string', 'max:60'],
+            'color_hex' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+        ]);
+
+        $cleanName = trim($data['color_name']);
+        $exists = $product->variants()
+            ->whereRaw('LOWER(color_name) = ?', [Str::lower($cleanName)])
+            ->exists();
+
+        if ($exists) {
+            return back()->with('error', "Varian warna '{$cleanName}' sudah terdaftar pada produk {$product->name}.");
+        }
+
+        $product->variants()->create([
+            'color_name' => $cleanName,
+            'color_hex' => $data['color_hex'] ?: $this->guessColorHex($cleanName),
+            'is_active' => true,
+        ]);
+
+        return back()->with('success', "Varian warna '{$cleanName}' ditambahkan ke {$product->name}.");
+    }
+
+    public function updateVariant(Request $request, ProductVariant $variant): RedirectResponse
+    {
+        $data = $request->validate([
+            'color_name' => ['required', 'string', 'max:60'],
+            'color_hex' => ['required', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+        ]);
+
+        $cleanName = trim($data['color_name']);
+        $duplicate = ProductVariant::query()
+            ->where('product_id', $variant->product_id)
+            ->where('id', '!=', $variant->id)
+            ->whereRaw('LOWER(color_name) = ?', [Str::lower($cleanName)])
+            ->exists();
+
+        if ($duplicate) {
+            return back()->with('error', "Varian warna '{$cleanName}' sudah dipakai di produk yang sama.");
+        }
+
+        $variant->update([
+            'color_name' => $cleanName,
+            'color_hex' => $data['color_hex'],
+        ]);
+
+        return back()->with('success', "Varian warna '{$cleanName}' berhasil diperbarui.");
+    }
+
+    public function toggleVariant(ProductVariant $variant): RedirectResponse
+    {
+        $variant->update(['is_active' => !$variant->is_active]);
+        $label = $variant->is_active ? 'diaktifkan' : 'dinonaktifkan';
+
+        return back()->with('success', "Varian warna '{$variant->color_name}' berhasil {$label}.");
     }
 
     public function storeBatch(Request $request): RedirectResponse
@@ -120,5 +253,23 @@ class ProductBatchController extends Controller
         $batch->update($data);
 
         return back()->with('success', "Batch {$batch->batch_code} berhasil diperbarui.");
+    }
+
+    private function guessColorHex(string $colorName): string
+    {
+        $lower = Str::lower($colorName);
+
+        return match (true) {
+            str_contains($lower, 'sage') => '#6F8F7E',
+            str_contains($lower, 'rose'), str_contains($lower, 'pink'), str_contains($lower, 'dusty') => '#C48B8E',
+            str_contains($lower, 'oat'), str_contains($lower, 'cream'), str_contains($lower, 'nude') => '#E0D5C4',
+            str_contains($lower, 'charcoal'), str_contains($lower, 'abu'), str_contains($lower, 'grey') => '#36393F',
+            str_contains($lower, 'navy'), str_contains($lower, 'biru') => '#253659',
+            str_contains($lower, 'black'), str_contains($lower, 'hitam') => '#18181B',
+            str_contains($lower, 'white'), str_contains($lower, 'putih') => '#F3F1EC',
+            str_contains($lower, 'mocha'), str_contains($lower, 'coklat'), str_contains($lower, 'brown') => '#8C6D5A',
+            str_contains($lower, 'olive') => '#7A8463',
+            default => '#0F213D',
+        };
     }
 }
