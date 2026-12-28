@@ -5,6 +5,7 @@
 @section('content')
     @php
         $editItem = $editingProduct ?? null;
+        $editBatch = $editingBatch ?? null;
     @endphp
 
     <div class="space-y-8">
@@ -13,7 +14,7 @@
                 <h1 class="font-display font-bold text-2xl sm:text-3xl text-slate-900">Master Item Produk & Batch PO</h1>
                 <p class="text-sm text-slate-600 mt-1">Kelola data produk fashion harian non-batik, dimensi detail, varian warna, serta kuota batch PO (FR-03).</p>
             </div>
-            @if($editItem)
+            @if($editItem || $editBatch)
                 <a href="{{ route('admin.products.index') }}" class="inline-flex items-center self-start px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">
                     + Kembali ke Mode Tambah Baru
                 </a>
@@ -21,7 +22,7 @@
         </div>
 
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
-            {{-- 1. Form Master Item (Mode Tambah / Mode Edit sesuai Figma Tampilan 10) --}}
+            {{-- 1. Form Master Item (Produk & Varian — T-05) --}}
             <form method="POST"
                   action="{{ $editItem ? route('admin.products.update', $editItem) : route('admin.products.store') }}"
                   enctype="multipart/form-data"
@@ -123,7 +124,6 @@
                               class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">{{ old('description', $editItem?->description) }}</textarea>
                 </div>
 
-                {{-- Dua Tombol Sesuai Figma Tampilan 10: Simpan Draf & Terbitkan ke Katalog --}}
                 <div class="flex flex-wrap items-center gap-3 pt-1">
                     <button type="submit" name="publish_action" value="draft"
                             class="px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold transition">
@@ -136,58 +136,143 @@
                 </div>
             </form>
 
-            {{-- 2. Form Buka Batch PO Baru --}}
-            <form method="POST" action="{{ route('admin.batches.store') }}" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
-                @csrf
-                <h2 class="font-display font-bold text-lg text-slate-900">2. Pengaturan Batch PO Baru</h2>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">Pilih Produk</label>
-                    <select name="product_id" required class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
-                        @foreach($products as $p)
-                            <option value="{{ $p->id }}">{{ $p->name }} (Rp {{ number_format($p->price, 0, ',', '.') }})</option>
-                        @endforeach
-                    </select>
+            {{-- 2. Kartu Pengaturan Batch PO (Mode Buka Baru & Mode Edit Batch — T-06 / Figma Tampilan 10) --}}
+            <div class="bg-white rounded-2xl border {{ $editBatch ? 'border-brand ring-2 ring-brand/15' : 'border-slate-200' }} shadow-sm p-6 space-y-4">
+                <div class="flex items-center justify-between gap-2">
+                    <h2 class="font-display font-bold text-lg text-slate-900">
+                        {{ $editBatch ? '2. Pengaturan ' . $editBatch->batch_code : '2. Buka / Jadwalkan Batch PO Baru' }}
+                    </h2>
+                    @if($editBatch)
+                        <div class="flex items-center gap-2">
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold {{ $editBatch->status === 'open' ? 'bg-emerald-100 text-emerald-800' : ($editBatch->status === 'scheduled' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700') }}">
+                                {{ $editBatch->status === 'open' ? 'Terbuka' : ($editBatch->status === 'scheduled' ? 'Terjadwal' : 'Ditutup') }}
+                            </span>
+                            <a href="{{ route('admin.products.index') }}" class="text-xs font-semibold text-rose-600 hover:underline">Batal</a>
+                        </div>
+                    @endif
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-700 mb-1">Kode Batch</label>
-                        <input name="batch_code" type="text" required placeholder="PO-13-VOAL"
-                               class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+
+                <form id="batch-main-form"
+                      method="POST"
+                      action="{{ $editBatch ? route('admin.batches.update', $editBatch) : route('admin.batches.store') }}"
+                      class="space-y-4">
+                    @csrf
+                    @if($editBatch)
+                        @method('PATCH')
+                    @endif
+
+                    @if(!$editBatch)
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Pilih Produk (Maks. 1 Batch Terbuka / Produk)</label>
+                            <select name="product_id" required class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                                @foreach($products as $p)
+                                    <option value="{{ $p->id }}" {{ (int) old('product_id') === $p->id ? 'selected' : '' }}>
+                                        {{ $p->name }} (Rp {{ number_format($p->price, 0, ',', '.') }})
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1">Kode Batch Unik</label>
+                                <input name="batch_code" type="text" required value="{{ old('batch_code') }}" placeholder="PO-13-VOAL"
+                                       class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm uppercase focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-700 mb-1">Judul Batch</label>
+                                <input name="title" type="text" required value="{{ old('title') }}" placeholder="Batch PO #13 — Daily Voal"
+                                       class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                            </div>
+                        </div>
+                    @else
+                        <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-2">
+                            <div class="flex items-center justify-between">
+                                <span class="font-semibold text-slate-800">Produk: {{ $editBatch->product?->name }}</span>
+                                <span class="text-slate-500">Kode: {{ $editBatch->batch_code }}</span>
+                            </div>
+                            @php
+                                $pctEdit = $editBatch->quota_total > 0 ? min(100, round(($editBatch->allocated_units / $editBatch->quota_total) * 100)) : 0;
+                            @endphp
+                            <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                                <div class="h-full bg-brand rounded-full" style="width: {{ $pctEdit }}%"></div>
+                            </div>
+                            <div class="font-medium text-brand">
+                                Teralokasi: {{ $editBatch->allocated_units }} / {{ $editBatch->quota_total }} pcs (Sisa {{ $editBatch->remainingQuota() }} pcs) • BR-03
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Judul Batch</label>
+                            <input name="title" type="text" required value="{{ old('title', $editBatch->title) }}"
+                                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                        </div>
+                    @endif
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Periode Mulai</label>
+                            <input name="start_at" type="datetime-local" required
+                                   value="{{ old('start_at', ($editBatch ? $editBatch->start_at : now())->format('Y-m-d\TH:i')) }}"
+                                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Periode Selesai</label>
+                            <input name="end_at" type="datetime-local" required
+                                   value="{{ old('end_at', ($editBatch ? $editBatch->end_at : now()->addDays(14))->format('Y-m-d\TH:i')) }}"
+                                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                        </div>
                     </div>
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-700 mb-1">Judul Batch</label>
-                        <input name="title" type="text" required placeholder="Batch PO #13"
-                               class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Kuota Total (pcs)</label>
+                            <input name="quota_total" type="number"
+                                   min="{{ $editBatch ? max(1, $editBatch->allocated_units) : 1 }}"
+                                   required
+                                   value="{{ old('quota_total', $editBatch?->quota_total ?? 100) }}"
+                                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Status Batch</label>
+                            <select name="status" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                                <option value="open" {{ old('status', $editBatch?->status ?? 'open') === 'open' ? 'selected' : '' }}>Terbuka</option>
+                                <option value="scheduled" {{ old('status', $editBatch?->status) === 'scheduled' ? 'selected' : '' }}>Terjadwal</option>
+                                @if($editBatch)
+                                    <option value="closed" {{ old('status', $editBatch->status) === 'closed' ? 'selected' : '' }}>Ditutup</option>
+                                @endif
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Estimasi Produksi</label>
+                            <input name="production_estimate" type="text" required
+                                   value="{{ old('production_estimate', $editBatch?->production_estimate ?? '7-10 hari kerja') }}"
+                                   class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+                        </div>
                     </div>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-700 mb-1">Periode Mulai</label>
-                        <input name="start_at" type="datetime-local" required value="{{ now()->format('Y-m-d\TH:i') }}"
-                               class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
+
+                    <div class="flex flex-wrap items-center gap-3 pt-1">
+                        <button type="submit" class="px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-dark text-white text-sm font-semibold transition shadow-sm">
+                            {{ $editBatch ? 'Simpan Batch' : 'Buka / Simpan Batch PO' }}
+                        </button>
+
+                        @if($editBatch && $editBatch->status !== 'closed')
+                            <button type="submit"
+                                    form="close-selected-batch-form"
+                                    class="px-4 py-2.5 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-sm font-semibold transition">
+                                Tutup Batch PO
+                            </button>
+                        @endif
                     </div>
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-700 mb-1">Periode Selesai</label>
-                        <input name="end_at" type="datetime-local" required value="{{ now()->addDays(14)->format('Y-m-d\TH:i') }}"
-                               class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
-                    </div>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-700 mb-1">Kuota Total (pcs)</label>
-                        <input name="quota_total" type="number" min="1" required value="100"
-                               class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-700 mb-1">Estimasi Produksi</label>
-                        <input name="production_estimate" type="text" required value="7-10 hari kerja"
-                               class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand">
-                    </div>
-                </div>
-                <button type="submit" class="px-5 py-2.5 rounded-lg bg-brand hover:bg-brand-dark text-white text-sm font-semibold transition shadow-sm">
-                    Buka Batch PO
-                </button>
-            </form>
+                </form>
+
+                @if($editBatch && $editBatch->status !== 'closed')
+                    <form id="close-selected-batch-form" method="POST" action="{{ route('admin.batches.close', $editBatch) }}" class="hidden">
+                        @csrf
+                        @method('PATCH')
+                    </form>
+                @endif
+            </div>
         </div>
 
         {{-- Daftar Produk, Varian Warna & Batch PO --}}
@@ -244,7 +329,6 @@
                                         <span class="w-3.5 h-3.5 rounded-full border border-slate-300 flex-shrink-0" style="background-color: {{ $variant->color_hex }}"></span>
                                         <span class="font-medium {{ $variant->is_active ? '' : 'line-through' }}">{{ $variant->color_name }}</span>
 
-                                        {{-- Toggle Aktif / Nonaktif Varian --}}
                                         <form method="POST" action="{{ route('admin.variants.toggle', $variant) }}" class="inline">
                                             @csrf
                                             @method('PATCH')
@@ -255,7 +339,6 @@
                                             </button>
                                         </form>
 
-                                        {{-- Popover Edit Nama & Warna Hex --}}
                                         <details class="relative">
                                             <summary class="cursor-pointer list-none text-[11px] font-semibold text-brand hover:underline">Ubah</summary>
                                             <form method="POST" action="{{ route('admin.variants.update', $variant) }}"
@@ -270,7 +353,6 @@
                                     </div>
                                 @endforeach
 
-                                {{-- Form Tambah Varian Warna Baru --}}
                                 <form method="POST" action="{{ route('admin.variants.store', $product) }}" class="inline-flex items-center gap-1.5 pl-1">
                                     @csrf
                                     <input type="color" name="color_hex" value="#0F213D" class="w-7 h-7 rounded border border-slate-300 cursor-pointer" title="Pilih warna">
@@ -283,27 +365,83 @@
                             </div>
                         </div>
 
-                        {{-- Daftar Batch PO Produk Ini --}}
+                        {{-- Daftar Batch PO Produk Ini (T-06: Progress Kuota, Edit Detail, Update Cepat & Tutup Batch) --}}
                         @if($product->batches->isNotEmpty())
-                            <div class="space-y-2 pt-2 border-t border-slate-100">
+                            <div class="space-y-2.5 pt-3 border-t border-slate-100">
+                                <div class="text-xs font-semibold text-slate-700">Riwayat & Pengaturan Batch PO:</div>
+
                                 @foreach($product->batches as $batch)
-                                    <form method="POST" action="{{ route('admin.batches.update', $batch) }}" class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-lg text-xs">
-                                        @csrf
-                                        @method('PATCH')
-                                        <div>
-                                            <span class="font-semibold text-slate-900">{{ $batch->batch_code }}</span> — {{ $batch->title }}
-                                            <span class="text-slate-500 ml-2">Teralokasi: {{ $batch->allocated_units }} / {{ $batch->quota_total }} pcs</span>
+                                    @php
+                                        $pct = $batch->quota_total > 0 ? min(100, round(($batch->allocated_units / $batch->quota_total) * 100)) : 0;
+                                        $badgeClass = match($batch->status) {
+                                            'open' => 'bg-emerald-100 text-emerald-800',
+                                            'scheduled' => 'bg-amber-100 text-amber-800',
+                                            default => 'bg-slate-200 text-slate-700',
+                                        };
+                                        $badgeText = match($batch->status) {
+                                            'open' => 'Terbuka',
+                                            'scheduled' => 'Terjadwal',
+                                            default => 'Ditutup',
+                                        };
+                                    @endphp
+
+                                    <div class="bg-slate-50 border border-slate-200/80 p-3.5 rounded-xl text-xs space-y-2.5">
+                                        <div class="flex flex-wrap items-center justify-between gap-3">
+                                            <div class="space-y-1">
+                                                <div class="flex flex-wrap items-center gap-2">
+                                                    <span class="font-semibold text-slate-900">{{ $batch->batch_code }}</span>
+                                                    <span class="text-slate-600">— {{ $batch->title }}</span>
+                                                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold {{ $badgeClass }}">{{ $badgeText }}</span>
+                                                </div>
+                                                <div class="text-slate-500">
+                                                    Periode: {{ $batch->start_at->format('d M Y H:i') }} – {{ $batch->end_at->format('d M Y H:i') }} • Estimasi: {{ $batch->production_estimate }}
+                                                </div>
+                                            </div>
+
+                                            <div class="flex items-center gap-2">
+                                                <a href="{{ route('admin.products.index', ['edit_batch' => $batch->id]) }}"
+                                                   class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 font-semibold text-brand transition">
+                                                    Edit Detail
+                                                </a>
+
+                                                @if($batch->status !== 'closed')
+                                                    <form method="POST" action="{{ route('admin.batches.close', $batch) }}">
+                                                        @csrf
+                                                        @method('PATCH')
+                                                        <button type="submit" class="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 font-semibold text-rose-700 transition">
+                                                            Tutup Batch
+                                                        </button>
+                                                    </form>
+                                                @endif
+                                            </div>
                                         </div>
-                                        <div class="flex items-center gap-2">
-                                            <input type="number" name="quota_total" value="{{ $batch->quota_total }}" min="1" class="w-20 px-2 py-1 rounded border border-slate-300 bg-white">
-                                            <select name="status" class="px-2 py-1 rounded border border-slate-300 bg-white">
-                                                <option value="scheduled" {{ $batch->status === 'scheduled' ? 'selected' : '' }}>Terjadwal</option>
-                                                <option value="open" {{ $batch->status === 'open' ? 'selected' : '' }}>Terbuka</option>
-                                                <option value="closed" {{ $batch->status === 'closed' ? 'selected' : '' }}>Ditutup</option>
-                                            </select>
-                                            <button type="submit" class="px-3 py-1 rounded bg-brand text-white font-semibold">Simpan</button>
+
+                                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                                            <div class="flex-1 space-y-1">
+                                                <div class="flex justify-between text-[11px] text-slate-600">
+                                                    <span>Teralokasi: <strong>{{ $batch->allocated_units }}</strong> / {{ $batch->quota_total }} pcs</span>
+                                                    <span>Sisa Kuota: <strong>{{ $batch->remainingQuota() }} pcs</strong></span>
+                                                </div>
+                                                <div class="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                                                    <div class="h-full bg-brand rounded-full" style="width: {{ $pct }}%"></div>
+                                                </div>
+                                            </div>
+
+                                            <form method="POST" action="{{ route('admin.batches.update', $batch) }}" class="flex items-center gap-2">
+                                                @csrf
+                                                @method('PATCH')
+                                                <input type="number" name="quota_total" value="{{ $batch->quota_total }}" min="1" class="w-20 px-2 py-1.5 rounded-lg border border-slate-300 bg-white" title="Kuota Total">
+                                                <select name="status" class="px-2 py-1.5 rounded-lg border border-slate-300 bg-white">
+                                                    <option value="scheduled" {{ $batch->status === 'scheduled' ? 'selected' : '' }}>Terjadwal</option>
+                                                    <option value="open" {{ $batch->status === 'open' ? 'selected' : '' }}>Terbuka</option>
+                                                    <option value="closed" {{ $batch->status === 'closed' ? 'selected' : '' }}>Ditutup</option>
+                                                </select>
+                                                <button type="submit" class="px-3 py-1.5 rounded-lg bg-brand hover:bg-brand-dark text-white font-semibold transition">
+                                                    Simpan
+                                                </button>
+                                            </form>
                                         </div>
-                                    </form>
+                                    </div>
                                 @endforeach
                             </div>
                         @endif

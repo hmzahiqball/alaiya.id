@@ -69,6 +69,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 
     Route::post('/batch', [ProductBatchController::class, 'storeBatch'])->name('batches.store');
     Route::patch('/batch/{batch}', [ProductBatchController::class, 'updateBatch'])->name('batches.update');
+    Route::patch('/batch/{batch}/tutup', [ProductBatchController::class, 'closeBatch'])->name('batches.close');
 
     Route::post('/batch/{batch}/mulai-produksi', [AdminOrderController::class, 'startBatchProduction'])->name('batches.start-production');
     Route::get('/pesanan', [AdminOrderController::class, 'index'])->name('orders.index');

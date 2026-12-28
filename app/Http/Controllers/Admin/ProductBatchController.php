@@ -8,6 +8,8 @@ use App\Models\Product;
 use App\Models\ProductVariant;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -26,7 +28,11 @@ class ProductBatchController extends Controller
             ? Product::with('variants')->find($request->integer('edit'))
             : null;
 
-        return view('admin.products', compact('products', 'editingProduct'));
+        $editingBatch = $request->filled('edit_batch')
+            ? PoBatch::with('product')->find($request->integer('edit_batch'))
+            : null;
+
+        return view('admin.products', compact('products', 'editingProduct', 'editingBatch'));
     }
 
     public function storeProduct(Request $request): RedirectResponse
@@ -203,56 +209,122 @@ class ProductBatchController extends Controller
     {
         $data = $request->validate([
             'product_id' => ['required', 'exists:products,id'],
-            'batch_code' => ['required', 'string', 'max:40'],
+            'batch_code' => ['required', 'string', 'max:40', 'unique:po_batches,batch_code'],
             'title' => ['required', 'string', 'max:150'],
             'start_at' => ['required', 'date'],
             'end_at' => ['required', 'date', 'after:start_at'],
             'quota_total' => ['required', 'integer', 'min:1'],
             'production_estimate' => ['required', 'string', 'max:150'],
+            'status' => ['nullable', 'in:open,scheduled'],
+        ], [
+            'batch_code.unique' => 'Kode Batch PO tersebut sudah digunakan. Gunakan kode unik baru.',
+            'end_at.after' => 'Periode selesai batch harus setelah periode mulai.',
         ]);
 
-        // BR-02 / AC-06: Only one open batch per product at the same time
-        $hasOpen = PoBatch::where('product_id', $data['product_id'])
-            ->where('status', 'open')
-            ->exists();
+        $status = $data['status'] ?? 'open';
 
-        if ($hasOpen) {
-            return back()->with('error', 'Produk ini sudah memiliki batch PO yang berstatus Terbuka (BR-02 / AC-06).');
-        }
+        return DB::transaction(function () use ($data, $status) {
+            // Kunci baris produk agar tidak terjadi race condition pembukaan 2 batch terbuka bersamaan
+            Product::whereKey($data['product_id'])->lockForUpdate()->firstOrFail();
 
-        PoBatch::create(array_merge($data, [
-            'allocated_units' => 0,
-            'status' => 'open',
-        ]));
+            // BR-02 / AC-06: Maksimal 1 batch berstatus Terbuka (open) per produk pada waktu yang sama
+            if ($status === 'open') {
+                $hasOpen = PoBatch::where('product_id', $data['product_id'])
+                    ->where('status', 'open')
+                    ->exists();
 
-        return back()->with('success', "Batch {$data['batch_code']} berhasil dibuka.");
+                if ($hasOpen) {
+                    return back()
+                        ->with('error', 'Produk ini sudah memiliki batch PO yang berstatus Terbuka (BR-02 / AC-06). Tutup batch aktif terlebih dahulu atau buat sebagai Terjadwal.')
+                        ->withInput();
+                }
+            }
+
+            PoBatch::create([
+                'product_id' => $data['product_id'],
+                'batch_code' => Str::upper(trim($data['batch_code'])),
+                'title' => $data['title'],
+                'start_at' => $data['start_at'],
+                'end_at' => $data['end_at'],
+                'quota_total' => $data['quota_total'],
+                'allocated_units' => 0,
+                'status' => $status,
+                'production_estimate' => $data['production_estimate'],
+            ]);
+
+            $statusLabel = $status === 'scheduled' ? 'dijadwalkan' : 'dibuka';
+
+            return redirect()->route('admin.products.index')
+                ->with('success', "Batch {$data['batch_code']} berhasil {$statusLabel} dengan kuota {$data['quota_total']} pcs.");
+        });
     }
 
     public function updateBatch(Request $request, PoBatch $batch): RedirectResponse
     {
         $data = $request->validate([
+            'title' => ['nullable', 'string', 'max:150'],
+            'start_at' => ['nullable', 'date'],
+            'end_at' => ['nullable', 'date'],
             'quota_total' => ['required', 'integer', 'min:1'],
+            'production_estimate' => ['nullable', 'string', 'max:150'],
             'status' => ['required', 'in:scheduled,open,closed'],
         ]);
 
-        // BR-03 / AC-06: Active quota cannot be lowered below allocated units
-        if ((int) $data['quota_total'] < $batch->allocated_units) {
-            return back()->with('error', "Kuota tidak boleh diturunkan di bawah jumlah unit teralokasi ({$batch->allocated_units} pcs).");
-        }
+        return DB::transaction(function () use ($data, $batch) {
+            $lockedBatch = PoBatch::whereKey($batch->id)->lockForUpdate()->firstOrFail();
 
-        if ($data['status'] === 'open') {
-            $otherOpen = PoBatch::where('product_id', $batch->product_id)
-                ->where('id', '!=', $batch->id)
-                ->where('status', 'open')
-                ->exists();
-            if ($otherOpen) {
-                return back()->with('error', 'Sudah ada batch terbuka lain untuk produk ini.');
+            // BR-03 / AC-06: Kuota tidak boleh diturunkan di bawah jumlah unit yang sudah teralokasi
+            if ((int) $data['quota_total'] < $lockedBatch->allocated_units) {
+                return back()->with('error', "Kuota tidak boleh diturunkan menjadi {$data['quota_total']} pcs karena sudah ada {$lockedBatch->allocated_units} pcs unit teralokasi (BR-03 / AC-06).");
             }
-        }
 
-        $batch->update($data);
+            $startAt = !empty($data['start_at']) ? Carbon::parse($data['start_at']) : $lockedBatch->start_at;
+            $endAt = !empty($data['end_at']) ? Carbon::parse($data['end_at']) : $lockedBatch->end_at;
 
-        return back()->with('success', "Batch {$batch->batch_code} berhasil diperbarui.");
+            if ($endAt->lte($startAt)) {
+                return back()->with('error', 'Periode selesai batch harus setelah periode mulai.');
+            }
+
+            // BR-02 / AC-06: Cegah mengaktifkan batch kedua pada produk yang sudah punya batch Terbuka
+            if ($data['status'] === 'open') {
+                $otherOpen = PoBatch::where('product_id', $lockedBatch->product_id)
+                    ->where('id', '!=', $lockedBatch->id)
+                    ->where('status', 'open')
+                    ->exists();
+
+                if ($otherOpen) {
+                    return back()->with('error', 'Sudah ada batch Terbuka lain untuk produk ini (BR-02 / AC-06).');
+                }
+            }
+
+            $lockedBatch->update([
+                'title' => !empty($data['title']) ? $data['title'] : $lockedBatch->title,
+                'start_at' => $startAt,
+                'end_at' => $endAt,
+                'quota_total' => (int) $data['quota_total'],
+                'production_estimate' => !empty($data['production_estimate']) ? $data['production_estimate'] : $lockedBatch->production_estimate,
+                'status' => $data['status'],
+            ]);
+
+            return redirect()->route('admin.products.index')
+                ->with('success', "Pengaturan Batch {$lockedBatch->batch_code} berhasil diperbarui.");
+        });
+    }
+
+    public function closeBatch(PoBatch $batch): RedirectResponse
+    {
+        return DB::transaction(function () use ($batch) {
+            $lockedBatch = PoBatch::whereKey($batch->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedBatch->status === 'closed') {
+                return back()->with('error', "Batch {$lockedBatch->batch_code} sudah berstatus Ditutup.");
+            }
+
+            $lockedBatch->update(['status' => 'closed']);
+
+            return redirect()->route('admin.products.index')
+                ->with('success', "Batch {$lockedBatch->batch_code} telah ditutup. Pesanan PO baru dihentikan.");
+        });
     }
 
     private function guessColorHex(string $colorName): string
